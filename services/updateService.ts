@@ -4,7 +4,7 @@
  * Zero-friction, offline-resilient, non-blocking broadcast design.
  */
 
-export const CURRENT_APP_VERSION = '1.1.4';
+export const CURRENT_APP_VERSION = '1.2.0';
 
 export interface GitHubReleaseAsset {
   id: number;
@@ -136,8 +136,18 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckResult>
     targetOS: platform,
   };
 
-  // Throttling for automatic background calls (4 hour cooldown)
+  // Throttling for automatic background calls (4 hour cooldown + 30 min rate-limit backoff)
   if (!force && typeof localStorage !== 'undefined') {
+    const rateLimitedUntil = parseInt(localStorage.getItem('kairon_update_rate_limited_until') || '0', 10);
+    if (Date.now() < rateLimitedUntil) {
+      const cached = localStorage.getItem('kairon_latest_release_cache');
+      if (cached) {
+        try {
+          return JSON.parse(cached);
+        } catch {}
+      }
+      return { ...fallbackResult, isRateLimited: true };
+    }
     const lastCheck = parseInt(localStorage.getItem('kairon_last_update_check_time') || '0', 10);
     const cached = localStorage.getItem('kairon_latest_release_cache');
     if (Date.now() - lastCheck < 4 * 60 * 60 * 1000 && cached) {
@@ -200,6 +210,11 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckResult>
         return fallbackResult;
       }
       if (response.status === 403) {
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem('kairon_update_rate_limited_until', String(Date.now() + 30 * 60 * 1000));
+          } catch {}
+        }
         const cached = typeof localStorage !== 'undefined' ? localStorage.getItem('kairon_latest_release_cache') : null;
         if (cached) {
           try {
@@ -236,6 +251,7 @@ export async function checkForUpdates(force = false): Promise<UpdateCheckResult>
     };
 
     if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('kairon_update_rate_limited_until');
       localStorage.setItem('kairon_last_update_check_time', Date.now().toString());
       localStorage.setItem('kairon_latest_release_cache', JSON.stringify(result));
     }

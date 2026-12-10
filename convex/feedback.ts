@@ -79,7 +79,7 @@ export const submitFeedback = mutation({
       contactEmail: resolvedEmail,
       contactName: resolvedName,
       source: args.source,
-      appVersion: (args.appVersion || "1.1.4").trim().slice(0, 32),
+      appVersion: (args.appVersion || "1.2.0").trim().slice(0, 32),
       pageRoute: args.pageRoute ? args.pageRoute.trim().slice(0, 200) : undefined,
       platformInfo: args.platformInfo ? args.platformInfo.trim().slice(0, 200) : undefined,
       workspaceName: args.workspaceName ? args.workspaceName.trim().slice(0, 120) : undefined,

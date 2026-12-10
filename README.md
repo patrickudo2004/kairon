@@ -46,6 +46,12 @@ Powered by **React 19**, **Convex Real-Time Database**, and **Electron**, Kairon
   * **🟢 Operator (`operator`)**: Sound, Video, Lighting, and Prompter Crew. Operates live timers and acknowledges cues in the Tactical Crew HUD. Locked / read-only in Program Editor to prevent show-time errors.
   * **🟡 Speaker (`speaker`)**: Pastors, Preachers, and Guest Ministers. Clean, distraction-free pulpit display, auto-scrolling teleprompter, and notes view. All technical controls are hidden.
 
+### 7. ⏱️ Event Logger (Off-Air As-Run Capture & Timing Reports)
+* **1-Tap Unscripted Capture**: Start counting up from `00:00` with zero upfront form on phone, tablet, or desktop. Completely isolated from live Stage Displays and scheduled rundowns.
+* **Live & Retroactive Editing**: Tap **Next Slot** (`N`) at each transition, edit active or past segments inline without stopping the clock, and slide late taps cleanly with **-30s / -15s / +15s** boundary nudges (strictly preserving total runtime).
+* **Post-Event Studio Polish**: Edit Event Title/Venue/Date, **Split** merged segments at `MM:SS`, **Add Missed Segments**, **Merge Up**, **Trim Final Slot**, or **Resume Logging**.
+* **Shareable Reports & 1-Click Draft Conversion**: Export multi-page branded **PDF** reports (iOS Safari ready), Excel-safe UTF-8 **CSV**, 1-click **YouTube / Livestream Chapters**, and read-only **QR Timing Report** links (`/log/:slug`), or click **Create Draft Event** (1-min or 5-min rounding) to turn any captured event into a reusable Kairon rundown.
+
 ---
 
 ## 🚀 Quick Start & Development
@@ -89,8 +95,8 @@ Kairon includes an automated multi-OS release workflow (`.github/workflows/relea
 To build and publish installers to your **GitHub Releases** page:
 1. Tag a release commit:
    ```bash
-   git tag v1.0.0
-   git push origin v1.0.0
+   git tag v1.2.0
+   git push origin v1.2.0
    ```
 2. GitHub Actions will automatically spin up Windows, macOS, and Linux runners in parallel, package all three installer formats, and publish them to your GitHub Releases page for 1-click download.
 

@@ -81,6 +81,14 @@ To combat intense stage spotlights, pulpit screens and teleprompters can be set 
 -   **Ambient Yellow**: Matte yellow text on true black background to eliminate glare under heavy overhead spotlights.
 -   **Ambient White**: Clean, modern white outlines on pitch black background for low-light stages.
 
+## ⏱️ 12. Event Logger (As-Run Capture & Timing Reports)
+
+For unscripted conventions, rehearsals, livestreams, or guest services where no advance schedule exists:
+-   **Off-Air Isolated**: Lives in its own **Event Logger** section (`/logger`) so active capture never interrupts live Stage Monitors, TV displays, or scheduled rundowns.
+-   **1-Tap Count-Up Capture**: Click **Log Live Event** to start Segment #1 immediately from `00:00`. Press **Next Slot** (`N`) at each stage transition and label speakers/categories live or retroactively.
+-   **Precision Mistake Recovery**: Use **-30s / -15s / +15s** boundary nudges for late taps (total runtime stays invariant), one-tap **Undo & Merge** for accidental splits, **Trim Final Slot** if End was forgotten, and post-event **Split**, **Insert Missed Segment**, and **Resume Logging** tools.
+-   **Reports & Draft Conversion**: Export multi-page branded **PDF** reports, Excel-safe UTF-8 **CSV**, 1-click **YouTube Chapters**, share read-only **QR Timing Report** links (`/log/:slug`) in Cloud Workspaces, or click **Create Draft Event** (1-min or 5-min rounding) to turn captured timing into a future Kairon rundown.
+
 ---
 
 *For a detailed breakdown of Free vs. Pro features and the product roadmap, please refer to the [Feature Strategy](file:///c:/Users/patri/Documents/kairon-main/FEATURES_PRICING.md) document.*

@@ -6,7 +6,7 @@
 - **Local project path:** `c:\Users\patri\Documents\kairon-main`
 - **GitHub repo:** `https://github.com/patrickudo2004/kairon`
 - **Live Convex backend URL:** `https://majestic-gecko-369.convex.cloud`
-- **Current version:** `v1.0.7`
+- **Current version:** `v1.2.0`
 
 ## Tech Stack
 - **Frontend:** React + TypeScript + Vite + TailwindCSS + Lucide React
@@ -23,7 +23,8 @@
 - **Hold for Cue:** Instant standby freeze showing "WAITING FOR CUE".
 - **Multi-Screen Matrix:** Hardware display detection (HDMI, DisplayPort, USB-C, Wireless) with one-click projection to Screen 2 (Pulpit) and Screen 3 (TV/Overflow).
 - **Native Desktop App:** Electron packaging with power save blocker / display sleep lock.
-- **In-App User Guide:** `UserGuide.tsx` documentation (12 full sections).
+- **In-App User Guide:** `UserGuide.tsx` documentation (15 full sections with 12 live `.webp` screenshots).
+- **Event Logger (As-Run Capture):** Dedicated off-air count-up capture (`/logger`), live/retroactive editing, ±15s/30s boundary nudges, post-event Split/Insert/Resume, branded PDF/CSV/Video Chapters/QR reports (`/log/:slug`), and 1-click Draft Event conversion (backed by Convex `eventLogs` table + offline resilient local fallback).
 - **WhatsApp Operational Guides:** Guides for Media Team (Sunday & Midweek), Pastors, and Congregation Leaders.
 
 ## Critical Technical Guidelines & Invariants

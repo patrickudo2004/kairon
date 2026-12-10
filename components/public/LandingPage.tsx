@@ -23,6 +23,9 @@ import {
   Tv,
   Radio,
   Sparkles,
+  Timer,
+  QrCode,
+  FilePlus2,
 } from 'lucide-react';
 import { PublicLayout } from './PublicLayout';
 import { CURRENT_APP_VERSION } from '../../services/updateService';
@@ -225,7 +228,7 @@ export const LandingPage: React.FC = () => {
             </h1>
 
             <p className="text-base sm:text-lg lg:text-xl text-[#A1AABB] max-w-2xl mx-auto leading-relaxed">
-              Synchronized countdowns, silent stage cues, deterministic offline Autopilot, and wireless multi-screen displays for <strong className="text-white font-semibold">conferences, weddings, broadcast studios, ceremonies, and worship gatherings</strong>.
+              Synchronized countdowns, silent stage cues, deterministic offline Autopilot, wireless multi-screen displays, and 1-tap <strong className="text-cyan-300 font-semibold">Event Logger</strong> as-run capture for <strong className="text-white font-semibold">conferences, weddings, broadcast studios, ceremonies, and worship gatherings</strong>.
             </p>
 
             {/* Primary CTA Row */}
@@ -565,6 +568,47 @@ export const LandingPage: React.FC = () => {
             </p>
           </div>
 
+          {/* Flagship v1.2 Spotlight: Event Logger (As-Run Capture) */}
+          <div className="mb-8 rounded-[32px] bg-gradient-to-br from-cyan-950/60 via-[#0C1420] to-[#0B121D] border border-cyan-400/30 p-7 sm:p-10 shadow-2xl relative overflow-hidden">
+            <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-7 space-y-4">
+                <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-300 text-[11px] font-mono font-bold uppercase tracking-wider">
+                  <Timer size={13} aria-hidden="true" />
+                  <span>New in v1.2 &bull; Event Logger</span>
+                  <span className="text-white/25">|</span>
+                  <span className="text-amber-300">Off-Air Isolated</span>
+                </div>
+                <h3 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                  No Schedule? Capture Live Events in One Tap.
+                </h3>
+                <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+                  Walking into an unscripted convention, livestream, or rehearsal? Hit <strong className="text-white">Log Live Event</strong> to start counting up instantly from <code className="text-cyan-300 font-mono">00:00</code>. Split segments as real life unfolds, label speakers live or retroactively, nudge late taps by ±15s/30s, export branded <strong className="text-white">PDF / CSV / YouTube Chapters</strong> or a read-only <strong className="text-white">QR Timing Report</strong>, and convert the finished log into a reusable <strong className="text-white">Draft Event</strong> for next time — without ever touching live Stage Monitors.
+                </p>
+                <div className="flex flex-wrap gap-2.5 pt-1 text-[11px] font-mono text-cyan-200">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.1]">
+                    <Smartphone size={13} className="text-cyan-400" aria-hidden="true" /> Phone, Tablet &amp; Desktop
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.1]">
+                    <QrCode size={13} className="text-emerald-400" aria-hidden="true" /> Shareable QR Timing Report
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.1]">
+                    <FilePlus2 size={13} className="text-sky-400" aria-hidden="true" /> 1-Click Create Draft Event
+                  </span>
+                </div>
+              </div>
+              <div className="lg:col-span-5">
+                <div className="rounded-2xl overflow-hidden border border-cyan-400/25 bg-[#07090D] shadow-2xl">
+                  <img
+                    src="./guide/guide-event-logger-live.webp"
+                    alt="Kairon Studio Event Logger live count-up capture screen with split boundary nudges and completed segments"
+                    loading="lazy"
+                    className="w-full h-auto block"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {[
               {
@@ -751,7 +795,7 @@ export const LandingPage: React.FC = () => {
                 Ready in Under 3 Minutes.
               </h2>
               <p className="text-sm text-[#94A3B8] leading-relaxed">
-                Explore the complete 14-section Kairon Operations Manual — covering multi-screen HDMI/wireless tablet routing, OBS &amp; Blackmagic ATEM key overlays, offline failover, and role-based access control.
+                Explore the complete 15-section Kairon Operations Manual — covering multi-screen HDMI/wireless tablet routing, OBS &amp; Blackmagic ATEM key overlays, offline failover, Event Logger as-run capture, and role-based access control.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">

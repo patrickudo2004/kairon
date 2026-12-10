@@ -1,15 +1,15 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('User Guide Link Integrity & Live Visuals (Public, Web App & Desktop HashRouter)', () => {
-  test('Public Website /guide: all 14 TOC anchors work cleanly (including Public Portals) and all 10 live screenshots load uncropped', async ({ page }) => {
+  test('Public Website /guide: all 15 TOC anchors work cleanly (including Public Portals & Event Logger) and all 12 live screenshots load uncropped', async ({ page }) => {
     await page.goto('/guide', { waitUntil: 'networkidle' });
     await expect(page.getByRole('heading', { name: 'Kairon User Guide' })).toBeVisible();
 
-    // Verify clicking ALL 14 TOC anchors keeps user on /guide and scrolls smoothly to each section (including Public Attendee Portals!)
+    // Verify clicking ALL 15 TOC anchors keeps user on /guide and scrolls smoothly to each section (including Public Attendee Portals & Event Logger!)
     const tocLinks = page.locator('nav[aria-label="User Guide Table of Contents"] a');
-    expect(await tocLinks.count()).toBe(14);
+    expect(await tocLinks.count()).toBe(15);
 
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 15; i++) {
       const link = tocLinks.nth(i);
       const href = (await link.getAttribute('href')) || '';
       const targetId = href.replace(/^#/, '');
@@ -20,10 +20,10 @@ test.describe('User Guide Link Integrity & Live Visuals (Public, Web App & Deskt
       expect(targetExists, `Missing target section #${targetId}`).toBe(true);
     }
 
-    // Scroll each of the 10 live WebP screenshots into view and verify every single one loads uncropped
+    // Scroll each of the 12 live WebP screenshots into view and verify every single one loads uncropped
     const guideImgLocators = page.locator('img[src*="./guide/"]');
-    expect(await guideImgLocators.count()).toBe(10);
-    for (let i = 0; i < 10; i++) {
+    expect(await guideImgLocators.count()).toBe(12);
+    for (let i = 0; i < 12; i++) {
       const imgLoc = guideImgLocators.nth(i);
       await imgLoc.scrollIntoViewIfNeeded();
       await expect.poll(async () => imgLoc.evaluate((el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 400), { timeout: 5000 }).toBe(true);
@@ -41,7 +41,7 @@ test.describe('User Guide Link Integrity & Live Visuals (Public, Web App & Deskt
         platform: 'win32',
         getScreens: async () => [],
         onScreensUpdated: () => () => {},
-        getAppVersion: async () => '1.1.4',
+        getAppVersion: async () => '1.2.0',
       };
       localStorage.setItem('kairon_booth_mode', 'true');
     });
@@ -49,8 +49,8 @@ test.describe('User Guide Link Integrity & Live Visuals (Public, Web App & Deskt
     await page.goto('/#/guide', { waitUntil: 'networkidle' });
     await expect(page.getByRole('heading', { name: 'Kairon User Guide' })).toBeVisible();
 
-    // Click multiple TOC anchors including Public Attendee Portals & Broadcast Integrations
-    for (const label of ['Identity, Workspaces & Roles', 'Public Attendee Portals', 'Broadcast Integrations (OBS/ATEM/PP7)']) {
+    // Click multiple TOC anchors including Public Attendee Portals, Broadcast Integrations & Event Logger
+    for (const label of ['Identity, Workspaces & Roles', 'Public Attendee Portals', 'Broadcast Integrations (OBS/ATEM/PP7)', 'Event Logger (As-Run Capture)']) {
       await page.locator('nav[aria-label="User Guide Table of Contents"] a', { hasText: label }).click();
       await page.waitForTimeout(150);
       await expect(page.getByRole('heading', { name: 'Kairon User Guide' })).toBeVisible();

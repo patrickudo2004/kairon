@@ -28,6 +28,7 @@ import {
   Layers,
   Clock,
   Radio,
+  Timer,
 } from 'lucide-react';
 import { CURRENT_APP_VERSION, openDownloadUrl } from '../services/updateService';
 
@@ -95,6 +96,7 @@ export const UserGuide: React.FC<UserGuideProps> = ({
     { num: '12', title: 'Native Desktop Application', icon: Laptop, id: 'desktop' },
     { num: '13', title: 'Studio Shell, Flight Bridge & .kairon', icon: Receipt, id: 'studio-shell' },
     { num: '14', title: 'Broadcast Integrations (OBS/ATEM/PP7)', icon: Layers, id: 'broadcast-integrations' },
+    { num: '15', title: 'Event Logger (As-Run Capture)', icon: Timer, id: 'event-logger' },
   ];
 
   const InAppJumpBtn: React.FC<{ to: string; label: string }> = ({ to, label }) => {
@@ -1019,6 +1021,58 @@ export const UserGuide: React.FC<UserGuideProps> = ({
           </div>
         </section>
 
+        {/* Section 15: Event Logger (As-Run Capture & Timing Reports) */}
+        <section id="event-logger" className="scroll-mt-24 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-cyan-500/10 text-cyan-500 rounded-xl"><Timer size={22} /></div>
+              <h2 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">15. Event Logger (As-Run Capture &amp; Timing Reports)</h2>
+            </div>
+            <InAppJumpBtn to="/logger" label="Open Event Logger" />
+          </div>
+
+          <div className="bg-white dark:bg-[#121418] border border-slate-200 dark:border-white/[0.08] rounded-3xl p-6 md:p-8 shadow-sm space-y-6">
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Need to time an unscripted convention, live broadcast, rehearsal, or guest service where you don&apos;t have a schedule in advance? Open <strong>Event Logger</strong> in its dedicated sidebar section (or <em>More &rarr; Event Logger</em> on mobile). It runs <strong>100% off-air isolated</strong> — your live Stage Displays, TV/Overflow Monitors, and scheduled rundowns are never interrupted.
+            </p>
+
+            <GuideScreenshot
+              src="./guide/guide-event-logger-live.webp"
+              alt="Kairon Event Logger live count-up interface showing active stopwatch, boundary split nudges, and banked segments"
+              badge="1-TAP AS-RUN CAPTURE"
+              caption="Event Logger live view: sticky top stopwatch with Next Slot (N), Pause (Space), and 1.2s Hold End Log, paired with ±15s/30s late-tap boundary nudges and inline retroactive editing of previous segments."
+            />
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/[0.08] space-y-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Live Capture &amp; Mistake Recovery</h3>
+                <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-disc pl-4 leading-relaxed">
+                  <li><strong>1-Tap Instant Start:</strong> Tap <em>Log Live Event</em> with zero upfront form — Segment #1 begins counting up immediately from <code>00:00</code>.</li>
+                  <li><strong>Split &amp; Edit Live:</strong> Tap <em>Next Slot</em> (or press <kbd className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-white/10 font-mono text-[10px]">N</kbd>) whenever the stage transitions. Edit the active slot&apos;s title, speaker, category, or expand any previous segment inline while the clock keeps ticking.</li>
+                  <li><strong>Late-Tap Boundary Nudge:</strong> Tapped Next Slot 30 seconds late? Tap <strong>-30s Earlier</strong>, <strong>-15s Earlier</strong>, or <strong>+15s Later</strong> to slide the split cleanly while keeping total runtime invariant.</li>
+                  <li><strong>Fail-Safes:</strong> Instant <em>Undo &amp; Merge</em> banner for accidental double-taps, <em>Hold 1.2s End Log</em> protection, and a 3-hour <em>Trim Final Slot</em> fail-safe if someone forgets to hit End.</li>
+                </ul>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/[0.08] space-y-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Post-Event Polish, Reports &amp; Draft Conversion</h3>
+                <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-disc pl-4 leading-relaxed">
+                  <li><strong>Post-Event Editing:</strong> Polish Title/Venue/Date, <strong>Split</strong> any long segment at <code>MM:SS</code>, <strong>Add Missed Segments</strong>, <strong>Merge Up</strong>, or click <strong>Resume Logging</strong> to append live segments later.</li>
+                  <li><strong>Exports &amp; Chapters:</strong> Download multi-page branded <strong>PDF</strong> reports (iOS Safari ready), Excel-safe UTF-8 <strong>CSV</strong> spreadsheets, or copy 1-click <strong>YouTube / Livestream Chapters</strong>.</li>
+                  <li><strong>Shareable Read-Only QR Link:</strong> In Cloud Workspaces, toggle a clean public <code>/log/&lt;slug&gt;</code> Timing Report link + QR code for pastors, organizers, or clients — zero login required.</li>
+                  <li><strong>Create Draft Event:</strong> Convert any completed Event Log into a reusable Kairon Draft Program (rounded to Nearest 1 Min or Nearest 5 Mins) in one click.</li>
+                </ul>
+              </div>
+            </div>
+
+            <GuideScreenshot
+              src="./guide/guide-event-logger-report.webp"
+              alt="Kairon As-Run Event Log Report displaying KPI cards, time distribution by category, exports, and Create Draft button"
+              badge="AS-RUN TIMING REPORT"
+              caption="Post-event As-Run Timing Report: Total Runtime, Wall-Clock Span, Category Breakdown, post-event editing tools, Branded PDF / Excel CSV / Video Chapters / QR sharing, and 1-click Create Draft Event."
+            />
+          </div>
+        </section>
+
         {/* Real-World Scenarios */}
         <section className="bg-slate-100 dark:bg-slate-800/30 rounded-[36px] p-6 md:p-10 border border-slate-200 dark:border-slate-800 shadow-inner">
           <div className="text-center mb-8">
@@ -1047,6 +1101,13 @@ export const UserGuide: React.FC<UserGuideProps> = ({
                 badgeClass: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
                 pillClass: 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300',
                 desc: 'Bridal entrance is delayed and hotel Wi-Fi drops. Toggle Hold for Cue (H) so screens display WAITING FOR CUE cleanly. Never refresh — local sync keeps every connected monitor ticking smoothly until Wi-Fi returns.'
+              },
+              {
+                title: 'The Unscripted Convention or Livestream',
+                tag: 'Event Logger',
+                badgeClass: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20',
+                pillClass: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-500/15 dark:text-cyan-300',
+                desc: 'You attend a live convention with no printed schedule. Tap Log Live Event on your phone or laptop, press Next Slot at every transition, nudge any late tap by -30s, share the branded PDF or QR Timing Report with leadership, and click Create Draft Event so you have a ready-to-run rundown for next year.'
               }
             ].map((s, i) => (
               <div key={s.title} className="bg-white dark:bg-slate-900 rounded-3xl p-5 md:p-7 flex flex-col md:flex-row gap-5 border border-slate-200/80 dark:border-slate-800">

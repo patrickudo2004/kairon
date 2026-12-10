@@ -3781,13 +3781,13 @@ const AppContent: React.FC = () => {
             {/* Network Status Indicator */}
             <div className="hidden sm:flex items-center gap-1.5 px-2 py-1 bg-slate-50 dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] rounded text-[10px] font-mono text-slate-600 dark:text-[#8A93A4]">
               {isOnline ? <Wifi size={11} className="text-[#10B981]" /> : <WifiOff size={11} className="text-[#F59E0B]" />}
-              <span className="hidden md:inline">{isOnline ? 'ONLINE' : 'LOCAL RELAY'}</span>
+              <span className="hidden xl:inline">{isOnline ? 'ONLINE' : 'LOCAL RELAY'}</span>
             </div>
 
             {isBoothMode && (
               <button
                 onClick={handleSignOut}
-                className="hidden sm:flex items-center gap-1 px-2 py-1 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-600 dark:text-amber-400 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer"
+                className="hidden lg:flex items-center gap-1 px-2 py-1 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-600 dark:text-amber-400 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer"
                 title="Currently in Offline Guest Booth Mode. Click to sign in to your account for cloud sync."
               >
                 <span>GUEST BOOTH</span>
@@ -3815,7 +3815,7 @@ const AppContent: React.FC = () => {
 
             <button
               onClick={() => setIsHotkeysOpen(true)}
-              className="hidden sm:inline-flex p-1.5 bg-slate-50 dark:bg-[#121418] hover:bg-slate-100 dark:hover:bg-[#181B22] border border-slate-200 dark:border-[#22262E] text-slate-600 dark:text-[#8A93A4] hover:text-slate-900 dark:hover:text-white rounded transition-colors"
+              className="hidden lg:inline-flex p-1.5 bg-slate-50 dark:bg-[#121418] hover:bg-slate-100 dark:hover:bg-[#181B22] border border-slate-200 dark:border-[#22262E] text-slate-600 dark:text-[#8A93A4] hover:text-slate-900 dark:hover:text-white rounded transition-colors"
               title="Broadcast Hotkeys Reference (?)"
             >
               <Keyboard size={14} />
@@ -3824,7 +3824,7 @@ const AppContent: React.FC = () => {
             {user && (
               <button
                 onClick={() => setIsIntegrationsOpen(true)}
-                className="hidden sm:inline-flex p-1.5 bg-slate-50 dark:bg-[#121418] hover:bg-slate-100 dark:hover:bg-[#181B22] border border-slate-200 dark:border-[#22262E] text-slate-600 dark:text-[#8A93A4] hover:text-[#0EA5E9] rounded transition-colors"
+                className="hidden lg:inline-flex p-1.5 bg-slate-50 dark:bg-[#121418] hover:bg-slate-100 dark:hover:bg-[#181B22] border border-slate-200 dark:border-[#22262E] text-slate-600 dark:text-[#8A93A4] hover:text-[#0EA5E9] rounded transition-colors"
                 title="Broadcast Integrations (OBS, vMix, ATEM, ProPresenter 7)"
               >
                 <Layers size={14} />
@@ -3840,7 +3840,7 @@ const AppContent: React.FC = () => {
                   setHudPos(null);
                   try { localStorage.removeItem('kairon_flight_bridge_pos'); } catch {}
                 }}
-                className={`hidden sm:inline-flex p-1.5 rounded border transition-colors ${
+                className={`hidden lg:inline-flex p-1.5 rounded border transition-colors ${
                   (pipWindow || isFloatingBridgeOpen)
                     ? 'bg-[#0EA5E9]/20 border-[#0EA5E9] text-[#0EA5E9]' 
                     : 'bg-slate-50 dark:bg-[#121418] border-slate-200 dark:border-[#22262E] text-slate-600 dark:text-[#8A93A4] hover:text-slate-900 dark:hover:text-white'
