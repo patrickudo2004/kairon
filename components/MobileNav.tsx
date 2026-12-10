@@ -18,7 +18,8 @@ import {
     ChevronRight,
     LogOut,
     MessageSquarePlus,
-    Inbox
+    Inbox,
+    Timer
 } from 'lucide-react';
 import { Organization, Profile } from '../types';
 import { isOwnerFeedbackEmail } from './BetaFeedbackModal';
@@ -71,6 +72,7 @@ export const MobileNav: React.FC<MobileNavProps> = ({
     ];
 
     const secondaryItems = [
+        { icon: Timer, label: 'Event Logger', path: '/logger' },
         { icon: ClipboardList, label: 'List View', path: getLinkPath('/list') },
         { icon: Calendar, label: 'Calendar', path: '/calendar' },
         { icon: FileText, label: 'User Guide', path: '/guide' },

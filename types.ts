@@ -102,3 +102,38 @@ export interface OrganizationMember {
   userId: string;
   role: UserRole;
 }
+
+// Event Logger (Isolated Reverse-Rundown / As-Run Capture)
+export interface LoggedSlot {
+  id: string;
+  title: string;
+  speaker: string;
+  category: string;
+  notes: string;
+  startedAt: number; // Epoch ms when slot started
+  endedAt?: number | null; // Epoch ms when slot concluded (null/undefined while active)
+  pausedMs?: number; // Accumulated pause ms during this slot
+  durationSeconds: number; // Exact recorded seconds (for finished slots; live derived for active slot)
+}
+
+export interface EventLog {
+  id: string;
+  organizationId?: string;
+  title: string;
+  subtitle?: string;
+  date: string; // "YYYY-MM-DD"
+  status: 'logging' | 'paused' | 'completed';
+  startedAt: number;
+  endedAt?: number | null;
+  pausedAt?: number | null;
+  totalPausedMs?: number;
+  slots: LoggedSlot[];
+  lastSplitAt?: number;
+  lastSplitBy?: string;
+  shareSlug?: string;
+  isPublicReport?: boolean;
+  convertedProgramId?: string;
+  createdBy?: string;
+  createdAt: number;
+  updatedAt: number;
+}

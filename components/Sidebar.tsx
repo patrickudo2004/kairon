@@ -19,7 +19,8 @@ import {
     Monitor,
     Radio,
     Sparkles,
-    Inbox
+    Inbox,
+    Timer
 } from 'lucide-react';
 import { Organization, Profile, Program } from '../types';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
@@ -213,6 +214,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 { icon: Monitor, label: 'Monitors & Displays', path: getLinkPath('/monitors') },
                 { icon: Radio, label: 'Command Center', path: getLinkPath('/command') },
                 { icon: ClipboardList, label: 'Rundown List', path: getLinkPath('/list') },
+            ],
+        },
+        {
+            title: 'AS-RUN CAPTURE',
+            items: [
+                { icon: Timer, label: 'Event Logger', path: '/logger' },
             ],
         },
         {

@@ -77,7 +77,10 @@ import { BroadcastOverlayView } from './components/BroadcastOverlayView';
 import { UpdateCheckerModal } from './components/UpdateCheckerModal';
 import { BetaFeedbackModal, isOwnerFeedbackEmail } from './components/BetaFeedbackModal';
 import { BetaFeedbackInbox } from './components/BetaFeedbackInbox';
+import { EventLoggerHub } from './components/EventLoggerHub';
+import { EventLoggerLive } from './components/EventLoggerLive';
 import { checkForUpdates, UpdateCheckResult } from './services/updateService';
+const EventLogReport = React.lazy(() => import('./components/EventLogReport'));
 
 import { DesktopAuthApproval } from './components/DesktopAuthApproval';
 
@@ -2281,6 +2284,32 @@ const AppContent: React.FC = () => {
     loadProgram(newProgram);
   };
 
+  const handleCreateDraftFromEventLog = async (draftProgram: Program): Promise<string | void> => {
+    if (!canManagePrograms) {
+      alert("Only workspace administrators and managers can create draft events.");
+      return;
+    }
+    if (isLocalFolderWorkspace) {
+      setLocalFolderPrograms(prev => [draftProgram, ...prev.filter(p => p.id !== draftProgram.id)]);
+      await saveProgramToLocalFolder(draftProgram, activeOrg?.folderPath);
+      setLocalFolderTick(t => t + 1);
+      loadProgram(draftProgram);
+      return draftProgram.id;
+    }
+
+    const saved = await createProgramService({
+      ...draftProgram,
+      organizationId: activeOrgId || draftProgram.organizationId,
+    });
+    queryClient.invalidateQueries({ queryKey: ['programs'] });
+    queryClient.invalidateQueries({ queryKey: ['programs', activeOrgId] });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('program_update'));
+    }
+    loadProgram(saved);
+    return saved.id;
+  };
+
   const deleteProgram = async (id: string) => {
     if (!id) return;
     if (!canManagePrograms) {
@@ -3936,6 +3965,48 @@ const AppContent: React.FC = () => {
 
                 <Route path="/guide" element={<UserGuide onOpenFeedback={() => setIsFeedbackModalOpen(true)} />} />
                 <Route
+                  path="/logger"
+                  element={
+                    <EventLoggerHub
+                      activeOrg={activeOrg}
+                      userRole={userRole}
+                      actorName={profile?.fullName || user?.email?.split('@')[0] || 'Operator'}
+                      isOfflineBooth={isBoothMode}
+                      onCreateDraftFromLog={(draft) => handleCreateDraftFromEventLog(draft)}
+                    />
+                  }
+                />
+                <Route
+                  path="/logger/:id"
+                  element={
+                    <EventLoggerLive
+                      activeOrg={activeOrg}
+                      userRole={userRole}
+                      actorName={profile?.fullName || user?.email?.split('@')[0] || 'Operator'}
+                      isOfflineBooth={isBoothMode}
+                    />
+                  }
+                />
+                <Route
+                  path="/logger/:id/report"
+                  element={
+                    <React.Suspense
+                      fallback={
+                        <div className="flex h-64 items-center justify-center">
+                          <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+                        </div>
+                      }
+                    >
+                      <EventLogReport
+                        activeOrg={activeOrg}
+                        userRole={userRole}
+                        isOfflineBooth={isBoothMode}
+                        onCreateDraftFromLog={(draft) => handleCreateDraftFromEventLog(draft)}
+                      />
+                    </React.Suspense>
+                  }
+                />
+                <Route
                   path="/beta-inbox"
                   element={
                     isFeedbackOwner ? (
@@ -4543,6 +4614,10 @@ const StandaloneDispatcher: React.FC = () => {
   const isCookiesRoute = currentRouteToken === 'cookies' || pathLower === '/cookies';
   const isAccessibilityRoute = currentRouteToken === 'accessibility' || pathLower === '/accessibility';
   const isWelcomeRoute = currentRouteToken === 'welcome' || pathLower === '/welcome';
+  const rawTokenCase = hashLower.startsWith('#/')
+    ? (location.hash || '').replace(/^#\//, '').split('?')[0]
+    : (location.pathname || '').replace(/^\//, '').split('?')[0];
+  const publicEventLogMatch = rawTokenCase.match(/^log\/([^/?#]+)$/i);
 
   if (isTvRoute) return <TVWrapper />;
   if (isStageRoute) return <StageWrapper />;
@@ -4552,6 +4627,22 @@ const StandaloneDispatcher: React.FC = () => {
   if (isPortalRoute) return <PublicPortal />;
   if (isBridgeRoute) return <FlightBridgeStandaloneView />;
   if (isDesktopAuthRoute) return <DesktopAuthApproval />;
+  if (publicEventLogMatch) {
+    return (
+      <React.Suspense
+        fallback={
+          <div className="flex h-screen items-center justify-center bg-[#060709]">
+            <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+          </div>
+        }
+      >
+        <EventLogReport
+          isPublicStandalone
+          slugOverride={decodeURIComponent(publicEventLogMatch[1])}
+        />
+      </React.Suspense>
+    );
+  }
   if (isPrivacyRoute) return <PrivacyPolicyPage />;
   if (isTermsRoute) return <TermsOfServicePage />;
   if (isCookiesRoute) return <CookieNoticePage />;
