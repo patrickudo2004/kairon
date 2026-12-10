@@ -146,5 +146,40 @@ export default defineSchema({
     })
         .index("by_created", ["createdAt"])
         .index("by_status", ["status", "createdAt"]),
+
+    eventLogs: defineTable({
+        organizationId: v.id("organizations"),
+        title: v.string(),
+        subtitle: v.optional(v.string()),
+        date: v.string(),
+        status: v.union(v.literal("logging"), v.literal("paused"), v.literal("completed")),
+        startedAt: v.number(),
+        endedAt: v.optional(v.union(v.number(), v.null())),
+        pausedAt: v.optional(v.union(v.number(), v.null())),
+        totalPausedMs: v.optional(v.number()),
+        slots: v.array(
+            v.object({
+                id: v.string(),
+                title: v.string(),
+                speaker: v.string(),
+                category: v.string(),
+                notes: v.string(),
+                startedAt: v.number(),
+                endedAt: v.optional(v.union(v.number(), v.null())),
+                pausedMs: v.optional(v.number()),
+                durationSeconds: v.number(),
+            })
+        ),
+        lastSplitAt: v.optional(v.number()),
+        lastSplitBy: v.optional(v.string()),
+        shareSlug: v.optional(v.string()),
+        isPublicReport: v.optional(v.boolean()),
+        convertedProgramId: v.optional(v.string()),
+        createdBy: v.optional(v.string()),
+        createdAt: v.number(),
+        updatedAt: v.number(),
+    })
+        .index("by_org", ["organizationId", "createdAt"])
+        .index("by_shareSlug", ["shareSlug"]),
 });
 
