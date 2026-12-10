@@ -11,6 +11,7 @@ import {
   Layers,
   Users,
   CheckCircle2,
+  ArrowLeft,
   ArrowRight,
   Pause,
   Sparkles,
@@ -94,11 +95,14 @@ export const EventLoggerHub: React.FC<EventLoggerHubProps> = ({
     };
   }, []);
 
-  const logs: EventLog[] = isCloudWorkspace
-    ? Array.isArray(cloudLogs)
-      ? cloudLogs
-      : []
-    : localLogs;
+  const logs: EventLog[] = (() => {
+    if (!isCloudWorkspace) return localLogs;
+    const cloudArr = Array.isArray(cloudLogs) ? cloudLogs : [];
+    const cloudIds = new Set(cloudArr.map((l) => l.id));
+    // Include any offline fallback logs created while cloud was unreachable so they never disappear
+    const localFallbacks = localLogs.filter((l) => l.id.startsWith('local-') && !cloudIds.has(l.id));
+    return [...cloudArr, ...localFallbacks].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  })();
 
   const activeLogs = logs.filter((l) => l.status === 'logging' || l.status === 'paused');
   const completedLogs = logs.filter((l) => l.status === 'completed');
@@ -173,7 +177,23 @@ export const EventLoggerHub: React.FC<EventLoggerHubProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-8 pb-28">
+    <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6 md:space-y-8 pb-28">
+      {/* Mobile Back Bar (Desktop uses pinned left Sidebar) */}
+      <div className="flex lg:hidden items-center justify-between">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          aria-label="Back to Dashboard"
+          className="inline-flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] text-xs font-mono font-bold text-slate-700 dark:text-slate-200 shadow-xs cursor-pointer"
+        >
+          <ArrowLeft size={16} />
+          <span>Dashboard</span>
+        </button>
+        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+          Event Logger
+        </span>
+      </div>
+
       {/* Distinct Studio Header Banner (Cyan/Amber Identity — Separate from Scheduled Shows) */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0A131F] via-[#0E1726] to-[#0B1D26] border border-cyan-500/20 p-6 md:p-10 text-white shadow-2xl">
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -343,16 +363,14 @@ export const EventLoggerHub: React.FC<EventLoggerHubProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#090B0F] px-3.5 py-2.5 rounded-xl border border-slate-200/70 dark:border-white/[0.06]">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-mono text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#090B0F] px-3.5 py-2.5 rounded-xl border border-slate-200/70 dark:border-white/[0.06]">
                       <span className="inline-flex items-center gap-1.5 font-bold text-cyan-600 dark:text-cyan-400">
                         <Clock size={12} /> {formatHumanDuration(stats.totalSeconds)}
                       </span>
-                      <span className="text-slate-300 dark:text-white/15">|</span>
-                      <span>
+                      <span className="whitespace-nowrap">
                         {formatWallClock(log.startedAt)} – {formatWallClock(log.endedAt)}
                       </span>
-                      <span className="text-slate-300 dark:text-white/15">|</span>
-                      <span className="inline-flex items-center gap-1">
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
                         <Layers size={12} /> {stats.slotCount} slots
                       </span>
                     </div>

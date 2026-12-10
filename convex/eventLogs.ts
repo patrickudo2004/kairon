@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { Id } from "./_generated/dataModel";
 import { getAuthUserId } from "@convex-dev/auth/server";
@@ -141,7 +141,7 @@ export const getPublicEventLogBySlug = query({
 
     const org = await ctx.db.get(doc.organizationId);
     let orgLogoUrl = org?.logoUrl || "";
-    if (orgLogoUrl && !orgLogoUrl.startsWith("http")) {
+    if (orgLogoUrl && !orgLogoUrl.startsWith("http") && !orgLogoUrl.startsWith("data:")) {
       try {
         const url = await ctx.storage.getUrl(orgLogoUrl);
         if (url) orgLogoUrl = url;
@@ -174,10 +174,10 @@ export const startEventLog = mutation({
   },
   handler: async (ctx, args) => {
     const authUserId = await getAuthUserId(ctx);
-    if (!authUserId) throw new Error("Authentication required.");
+    if (!authUserId) throw new ConvexError("Authentication required.");
 
     const orgId = ctx.db.normalizeId("organizations", args.organizationId);
-    if (!orgId) throw new Error("Invalid workspace ID.");
+    if (!orgId) throw new ConvexError("Invalid workspace ID.");
 
     await checkPermissions(ctx, orgId, "operator");
 
@@ -235,6 +235,7 @@ export const saveEventLogState = mutation({
     id: v.string(),
     title: v.optional(v.string()),
     subtitle: v.optional(v.string()),
+    date: v.optional(v.string()),
     status: v.optional(v.union(v.literal("logging"), v.literal("paused"), v.literal("completed"))),
     startedAt: v.optional(v.number()),
     endedAt: v.optional(v.union(v.number(), v.null())),
@@ -249,19 +250,20 @@ export const saveEventLogState = mutation({
   },
   handler: async (ctx, args) => {
     const authUserId = await getAuthUserId(ctx);
-    if (!authUserId) throw new Error("Authentication required.");
+    if (!authUserId) throw new ConvexError("Authentication required.");
 
     const logId = ctx.db.normalizeId("eventLogs", args.id);
-    if (!logId) throw new Error("Invalid Event Log ID.");
+    if (!logId) throw new ConvexError("Invalid Event Log ID.");
 
     const existing = await ctx.db.get(logId);
-    if (!existing) throw new Error("Event Log not found.");
+    if (!existing) throw new ConvexError("Event Log not found.");
 
     await checkPermissions(ctx, existing.organizationId, "operator");
 
     const patch: Record<string, any> = { updatedAt: Date.now() };
     if (args.title !== undefined) patch.title = args.title.trim() || existing.title;
     if (args.subtitle !== undefined) patch.subtitle = args.subtitle.trim();
+    if (args.date !== undefined && args.date.trim()) patch.date = args.date.trim().slice(0, 20);
     if (args.status !== undefined) patch.status = args.status;
     if (args.startedAt !== undefined) patch.startedAt = args.startedAt;
     if (args.endedAt !== undefined) patch.endedAt = args.endedAt;
@@ -291,7 +293,7 @@ export const deleteEventLog = mutation({
   args: { id: v.string() },
   handler: async (ctx, args) => {
     const authUserId = await getAuthUserId(ctx);
-    if (!authUserId) throw new Error("Authentication required.");
+    if (!authUserId) throw new ConvexError("Authentication required.");
 
     const logId = ctx.db.normalizeId("eventLogs", args.id);
     if (!logId) return { success: true };

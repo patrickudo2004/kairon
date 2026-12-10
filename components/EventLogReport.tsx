@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,9 +20,14 @@ import {
   Globe,
   Sparkles,
   X,
+  Plus,
+  Play,
+  Split,
+  WifiOff,
+  ExternalLink,
 } from 'lucide-react';
 import QRCode from 'react-qr-code';
-import { pdf } from '@react-pdf/renderer';
+import { usePDF } from '@react-pdf/renderer';
 import { EventLog, Organization, Program, UserRole } from '../types';
 import {
   buildYouTubeChapters,
@@ -35,9 +40,13 @@ import {
   formatWallClock,
   getOfflineEventLogById,
   getOfflineEventLogBySlug,
+  insertLoggedSlotAfter,
   LOGGER_QUICK_CATEGORIES,
   mergeSlotWithPrevious,
+  reopenEventLog,
+  resolvePdfSafeLogoDataUrl,
   slugifyLogTitle,
+  splitLoggedSlot,
   trimFinalSlot,
   updateLoggedSlot,
   upsertOfflineEventLog,
@@ -46,18 +55,95 @@ import EventLogReportPDF from './EventLogReportPDF';
 import { useMutation as useConvexMutation, useQuery as useConvexQuery } from '../hooks/useConvexMock';
 import { api } from '../convex/_generated/api';
 
+// Safe minimal browser Buffer.isBuffer shim for @react-pdf/layout when rendering images in Vite
+if (typeof globalThis !== 'undefined' && typeof (globalThis as any).Buffer === 'undefined') {
+  (globalThis as any).Buffer = { isBuffer: () => false };
+}
+
 interface EventLogReportProps {
   activeOrg?: Organization | null;
   userRole?: UserRole;
+  actorName?: string;
   isOfflineBooth?: boolean;
   isPublicStandalone?: boolean;
   slugOverride?: string;
   onCreateDraftFromLog?: (draftProgram: Program, sourceLogId: string) => Promise<string | void>;
 }
 
+/**
+ * Isolated PDF Download trigger using synchronous usePDF() so iOS Safari, Firefox,
+ * Android Chrome, and Desktop never expire the user-gesture download window.
+ */
+const PdfExportButton: React.FC<{
+  log: EventLog;
+  orgName: string;
+  safeLogoUrl?: string;
+  onError: (msg: string | null) => void;
+}> = ({ log, orgName, safeLogoUrl, onError }) => {
+  const stats = useMemo(() => computeEventLogStats(log), [log]);
+  const pdfDoc = useMemo(
+    () => <EventLogReportPDF log={log} stats={stats} orgName={orgName} logoUrl={safeLogoUrl} />,
+    [log, stats, orgName, safeLogoUrl]
+  );
+
+  const [instance, updateInstance] = usePDF({ document: pdfDoc });
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      updateInstance(pdfDoc);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [pdfDoc, updateInstance]);
+
+  useEffect(() => {
+    if (instance.error) {
+      onError(`PDF preview error: ${String(instance.error)}`);
+    }
+  }, [instance.error, onError]);
+
+  const handleClick = () => {
+    onError(null);
+    if (!instance.url) {
+      onError('PDF is still preparing — please tap PDF again in a moment.');
+      return;
+    }
+    try {
+      const safe = (log.title || 'event-log').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
+      const a = document.createElement('a');
+      a.href = instance.url;
+      a.download = `${safe}_Timing_Report.pdf`;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err: any) {
+      onError(err?.message || 'Could not trigger PDF download.');
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      disabled={instance.loading}
+      data-testid="report-export-pdf-btn"
+      className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] hover:border-cyan-500/40 disabled:opacity-60 text-slate-700 dark:text-slate-200 text-xs font-mono font-bold transition-colors cursor-pointer"
+    >
+      <Download size={13} />
+      <span>{instance.loading ? 'Preparing PDF...' : 'PDF'}</span>
+    </button>
+  );
+};
+
 export const EventLogReport: React.FC<EventLogReportProps> = ({
   activeOrg = null,
   userRole = 'speaker',
+  actorName,
   isOfflineBooth = false,
   isPublicStandalone = false,
   slugOverride,
@@ -82,7 +168,15 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
       !activeOrg.isLocalFolder
   );
 
-  // Cloud queries (private OR public standalone)
+  // Check local storage first for public standalone so local preview never requires cloud if present locally
+  const [localLog, setLocalLog] = useState<EventLog | null>(() => {
+    if (isPublicStandalone && slug) return getOfflineEventLogBySlug(slug);
+    if (id) return getOfflineEventLogById(id);
+    return null;
+  });
+
+  const shouldQueryCloudPublic = Boolean(isPublicStandalone && slug && !localLog);
+
   const cloudPrivateLog = useConvexQuery(
     api.eventLogs.getEventLogById,
     isCloudWorkspace && id ? { id } : 'skip'
@@ -90,70 +184,156 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
 
   const cloudPublicLog = useConvexQuery(
     api.eventLogs.getPublicEventLogBySlug,
-    isPublicStandalone && slug ? { slug } : 'skip'
+    shouldQueryCloudPublic && slug ? { slug } : 'skip'
   ) as (EventLog & { organizationName?: string; organizationLogoUrl?: string }) | null | undefined;
 
   const saveCloudLog = useConvexMutation(api.eventLogs.saveEventLogState);
 
-  const [localLog, setLocalLog] = useState<EventLog | null>(() => {
-    if (isPublicStandalone && slug) return getOfflineEventLogBySlug(slug);
-    if (id) return getOfflineEventLogById(id);
-    return null;
-  });
+  const saveDebounceRef = useRef<any>(null);
+  const lastLocalEditAtRef = useRef<number>(0);
 
+  // Hydrate optimistic state cleanly without fighting active user typing
   useEffect(() => {
     if (isPublicStandalone) {
-      if (slug) setLocalLog(getOfflineEventLogBySlug(slug));
+      if (slug) {
+        const local = getOfflineEventLogBySlug(slug);
+        if (local) setLocalLog(local);
+      }
       return;
     }
-    if (isCloudWorkspace || !id) return;
+    if (isCloudWorkspace) {
+      if (cloudPrivateLog && (Date.now() - lastLocalEditAtRef.current > 650 || !localLog)) {
+        setLocalLog(cloudPrivateLog);
+      }
+      return;
+    }
+    if (!id) return;
     const sync = () => setLocalLog(getOfflineEventLogById(id));
     sync();
     window.addEventListener('kairon_event_logs_updated', sync);
     return () => window.removeEventListener('kairon_event_logs_updated', sync);
-  }, [id, slug, isPublicStandalone, isCloudWorkspace]);
+  }, [id, slug, isPublicStandalone, isCloudWorkspace, cloudPrivateLog]);
+
+  useEffect(() => {
+    return () => {
+      if (saveDebounceRef.current) clearTimeout(saveDebounceRef.current);
+    };
+  }, []);
 
   const log: (EventLog & { organizationName?: string; organizationLogoUrl?: string }) | null = isPublicStandalone
-    ? cloudPublicLog || localLog
-    : isCloudWorkspace
-    ? cloudPrivateLog || localLog
-    : localLog;
+    ? localLog || cloudPublicLog || null
+    : localLog || cloudPrivateLog || null;
+
+  const isLocalOnlyLog = Boolean(!isCloudWorkspace || (log && log.id.startsWith('local-')));
 
   const [copiedChapters, setCopiedChapters] = useState(false);
   const [showChaptersPreview, setShowChaptersPreview] = useState(false);
   const [showSharePanel, setShowSharePanel] = useState(false);
   const [copiedShareUrl, setCopiedShareUrl] = useState(false);
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+
+  // Header metadata inline edit state
+  const [editingHeader, setEditingHeader] = useState(false);
+
+  // Per-row editing, splitting, inserting, delete confirm
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [durationDraft, setDurationDraft] = useState<{ mins: string; secs: string }>({ mins: '0', secs: '00' });
+  const [splittingSlotId, setSplittingSlotId] = useState<string | null>(null);
+  const [splitDraft, setSplitDraft] = useState<{ mins: string; secs: string; title: string }>({ mins: '1', secs: '00', title: '' });
+  const [confirmDeleteSlotId, setConfirmDeleteSlotId] = useState<string | null>(null);
+
+  // Modals
   const [showConvertModal, setShowConvertModal] = useState(false);
   const [roundingMins, setRoundingMins] = useState<1 | 5>(1);
   const [isConverting, setIsConverting] = useState(false);
   const [showTrimModal, setShowTrimModal] = useState(false);
   const [trimMins, setTrimMins] = useState('15');
+  const [showResumeConfirm, setShowResumeConfirm] = useState(false);
+  const [showInsertModal, setShowInsertModal] = useState(false);
+  const [insertDraft, setInsertDraft] = useState<{ title: string; mins: string; category: string; afterIdx: number }>({
+    title: '',
+    mins: '5',
+    category: 'Talk',
+    afterIdx: -1,
+  });
+
+  // Safely resolve org logo into a PNG data URI for @react-pdf/renderer (never crashes on CORS/SVG/WebP)
+  const rawLogoSource = log?.organizationLogoUrl || activeOrg?.logoUrl || '';
+  const isImmediateSafeLogo = /^data:image\/(png|jpeg|jpg);base64,/i.test(rawLogoSource.trim());
+  const [safeLogoUrl, setSafeLogoUrl] = useState<string | undefined>(() =>
+    isImmediateSafeLogo ? rawLogoSource.trim() : undefined
+  );
+  const [isResolvingLogo, setIsResolvingLogo] = useState<boolean>(() =>
+    Boolean(rawLogoSource.trim() && !isImmediateSafeLogo)
+  );
+
+  useEffect(() => {
+    const trimmed = rawLogoSource.trim();
+    if (!trimmed) {
+      setSafeLogoUrl(undefined);
+      setIsResolvingLogo(false);
+      return;
+    }
+    if (/^data:image\/(png|jpeg|jpg);base64,/i.test(trimmed)) {
+      setSafeLogoUrl(trimmed);
+      setIsResolvingLogo(false);
+      return;
+    }
+    let active = true;
+    setIsResolvingLogo(true);
+    resolvePdfSafeLogoDataUrl(trimmed).then((resolved) => {
+      if (active) {
+        setSafeLogoUrl(resolved);
+        setIsResolvingLogo(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [rawLogoSource]);
 
   const stats = useMemo(() => (log ? computeEventLogStats(log) : null), [log]);
   const youtubeChapters = useMemo(() => (log ? buildYouTubeChapters(log) : ''), [log]);
 
-  const persistUpdate = async (next: EventLog) => {
-    setLocalLog(next);
-    if (isCloudWorkspace && !next.id.startsWith('local-')) {
-      await saveCloudLog({
-        id: next.id,
-        title: next.title,
-        subtitle: next.subtitle,
-        status: next.status,
-        startedAt: next.startedAt,
-        endedAt: next.endedAt ?? null,
-        slots: next.slots,
-        isPublicReport: next.isPublicReport,
-        shareSlug: next.shareSlug,
-        convertedProgramId: next.convertedProgramId,
-      });
-    } else {
-      upsertOfflineEventLog(next);
-    }
-  };
+  const persistUpdate = useCallback(
+    (next: EventLog, immediate = false) => {
+      lastLocalEditAtRef.current = Date.now();
+      setLocalLog(next);
+
+      if (!isCloudWorkspace || next.id.startsWith('local-')) {
+        upsertOfflineEventLog(next);
+        return;
+      }
+
+      const pushCloud = () => {
+        void saveCloudLog({
+          id: next.id,
+          title: next.title,
+          subtitle: next.subtitle,
+          date: next.date,
+          status: next.status,
+          startedAt: next.startedAt,
+          endedAt: next.endedAt ?? null,
+          pausedAt: next.pausedAt ?? null,
+          slots: next.slots,
+          isPublicReport: next.isPublicReport,
+          shareSlug: next.shareSlug,
+          convertedProgramId: next.convertedProgramId,
+        }).catch((err) => {
+          console.warn('[EventLogReport] Cloud sync failed, saved locally:', err);
+          upsertOfflineEventLog(next);
+        });
+      };
+
+      if (saveDebounceRef.current) clearTimeout(saveDebounceRef.current);
+      if (immediate) {
+        pushCloud();
+      } else {
+        saveDebounceRef.current = setTimeout(pushCloud, 350);
+      }
+    },
+    [isCloudWorkspace, saveCloudLog]
+  );
 
   const shareUrl = useMemo(() => {
     if (!log) return '';
@@ -169,11 +349,15 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
     return `${origin}/log/${token}`;
   }, [log]);
 
-  const handleToggleShare = async () => {
+  const handleToggleShare = () => {
     if (!log || !canEdit) return;
     const nextPublic = !log.isPublicReport;
-    const nextSlug = log.shareSlug || slugifyLogTitle(log.title);
-    await persistUpdate({ ...log, isPublicReport: nextPublic, shareSlug: nextSlug, updatedAt: Date.now() });
+    // Sync clean slug from current title when turning sharing on for the first time
+    const nextSlug =
+      nextPublic && (!log.shareSlug || log.shareSlug.startsWith('event-log-'))
+        ? slugifyLogTitle(log.title)
+        : log.shareSlug || slugifyLogTitle(log.title);
+    persistUpdate({ ...log, isPublicReport: nextPublic, shareSlug: nextSlug, updatedAt: Date.now() }, true);
   };
 
   const handleCopyShareUrl = () => {
@@ -192,33 +376,6 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
     });
   };
 
-  const handleDownloadPdf = async () => {
-    if (!log || !stats || isGeneratingPdf) return;
-    setIsGeneratingPdf(true);
-    try {
-      const doc = (
-        <EventLogReportPDF
-          log={log}
-          stats={stats}
-          orgName={log.organizationName || activeOrg?.name || 'Kairon Studio'}
-          logoUrl={log.organizationLogoUrl || activeOrg?.logoUrl || ''}
-        />
-      );
-      const blob = await pdf(doc).toBlob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const safe = (log.title || 'event-log').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
-      a.href = url;
-      a.download = `${safe}_Timing_Report.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error('[EventLogger] PDF generation failed:', err);
-    } finally {
-      setIsGeneratingPdf(false);
-    }
-  };
-
   const handleConfirmConvert = async () => {
     if (!log || !onCreateDraftFromLog || isConverting) return;
     setIsConverting(true);
@@ -226,7 +383,7 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
       const draft = convertEventLogToDraftProgram(log, roundingMins, activeOrg?.id);
       const createdId = await onCreateDraftFromLog(draft, log.id);
       if (createdId) {
-        await persistUpdate({ ...log, convertedProgramId: createdId, updatedAt: Date.now() }).catch(() => {});
+        persistUpdate({ ...log, convertedProgramId: createdId, updatedAt: Date.now() }, true);
       }
       setShowConvertModal(false);
     } finally {
@@ -234,22 +391,53 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
     }
   };
 
-  const handleTrimFinal = async () => {
+  const handleTrimFinal = () => {
     if (!log || !canEdit) return;
     const mins = Math.max(1, parseInt(trimMins || '15', 10) || 15);
     const trimmed = trimFinalSlot(log, mins * 60, Date.now());
-    await persistUpdate(trimmed);
+    persistUpdate(trimmed, true);
     setShowTrimModal(false);
   };
 
+  const handleResumeLogging = () => {
+    if (!log || !canEdit) return;
+    const reopened = reopenEventLog(log, Date.now(), actorName);
+    persistUpdate(reopened, true);
+    setShowResumeConfirm(false);
+    navigate(`/logger/${reopened.id}`);
+  };
+
+  const handleInsertSegment = () => {
+    if (!log || !canEdit) return;
+    const mins = Math.max(1, parseInt(insertDraft.mins || '5', 10) || 5);
+    const updated = insertLoggedSlotAfter(
+      log,
+      insertDraft.afterIdx,
+      insertDraft.title || `Segment ${log.slots.length + 1}`,
+      mins * 60,
+      insertDraft.category
+    );
+    persistUpdate(updated, true);
+    setShowInsertModal(false);
+  };
+
   const isLoading =
-    (isPublicStandalone && cloudPublicLog === undefined && !localLog) ||
+    (shouldQueryCloudPublic && cloudPublicLog === undefined && !localLog) ||
     (!isPublicStandalone && isCloudWorkspace && cloudPrivateLog === undefined && !localLog);
 
   if (isLoading) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center">
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 p-6">
         <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+        {!isPublicStandalone && (
+          <button
+            type="button"
+            onClick={() => navigate('/logger')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.08] text-xs font-mono font-bold text-slate-600 dark:text-slate-300"
+          >
+            <ArrowLeft size={14} /> Back to Event Logs
+          </button>
+        )}
       </div>
     );
   }
@@ -262,23 +450,23 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
           <h1 className="text-lg font-bold text-slate-900 dark:text-white">Timing Report Unavailable</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
             {isPublicStandalone
-              ? 'This shared Event Log report link is either private or no longer exists.'
+              ? 'This shared Event Log report link is either private, saved only offline, or no longer exists.'
               : 'This Event Log could not be found in your current workspace.'}
           </p>
           {isPublicStandalone ? (
             <Link
               to="/"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 text-white text-xs font-mono font-bold"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 text-white text-xs font-mono font-bold"
             >
-              Visit Kairon Studio
+              <ArrowLeft size={14} /> Visit Kairon Studio
             </Link>
           ) : (
             <button
               type="button"
               onClick={() => navigate('/logger')}
-              className="px-4 py-2 rounded-xl bg-cyan-600 text-white text-xs font-mono font-bold"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 text-white text-xs font-mono font-bold cursor-pointer"
             >
-              Back to Event Logger
+              <ArrowLeft size={14} /> Back to Event Logger
             </button>
           )}
         </div>
@@ -286,49 +474,48 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
     );
   }
 
-  const wrapperClass = isPublicStandalone
-    ? 'dark min-h-screen bg-[#060709] text-slate-100 py-8 px-4 md:px-8'
-    : 'p-4 md:p-8 pb-28';
+  const orgDisplayName = log.organizationName || activeOrg?.name || 'Kairon Studio';
 
   return (
-    <div className={wrapperClass}>
-      <div className="max-w-6xl mx-auto space-y-6">
-        {/* Top Action Bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            {!isPublicStandalone && (
+    <div className={isPublicStandalone ? 'dark min-h-screen bg-[#060709] text-slate-100 pb-16' : 'pb-28'}>
+      {/* STICKY TOP NAVIGATION BAR — Always keeps Back button reachable on Mobile & Desktop! */}
+      <div className="sticky top-0 z-30 bg-white/95 dark:bg-[#0A0E16]/95 backdrop-blur-xl border-b border-slate-200 dark:border-white/[0.08] px-4 md:px-8 py-2.5">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
+          {isPublicStandalone ? (
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 min-h-[44px] px-3 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.1] text-xs font-mono font-bold text-slate-200 transition-colors"
+            >
+              <ArrowLeft size={15} />
+              <span>Kairon Studio</span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate('/logger')}
+              aria-label="Back to Event Logger"
+              data-testid="report-back-btn"
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 sm:px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.07] hover:bg-slate-200 dark:hover:bg-white/[0.13] border border-slate-200 dark:border-white/[0.1] text-xs font-mono font-bold text-slate-800 dark:text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft size={16} className="shrink-0" />
+              <span className="hidden sm:inline">Event Logs</span>
+              <span className="sm:hidden">Logs</span>
+            </button>
+          )}
+
+          <div className="flex items-center gap-2 shrink-0">
+            {canEdit && (
               <button
                 type="button"
-                onClick={() => navigate('/logger')}
-                aria-label="Back to Event Logger"
-                className="p-2.5 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors shrink-0 cursor-pointer"
+                onClick={() => setShowResumeConfirm(true)}
+                data-testid="report-resume-logging-btn"
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-600 dark:text-amber-300 text-xs font-mono font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <ArrowLeft size={16} />
+                <Play size={12} fill="currentColor" className="shrink-0" />
+                <span className="hidden sm:inline">Resume Logging</span>
+                <span className="sm:hidden">Resume</span>
               </button>
             )}
-            <div className="space-y-1">
-              <div className="inline-flex flex-wrap items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
-                <Timer size={13} />
-                <span>As-Run Event Log Report</span>
-                {log.organizationName && (
-                  <>
-                    <span className="text-slate-400">&bull;</span>
-                    <span className="text-slate-400">{log.organizationName}</span>
-                  </>
-                )}
-              </div>
-              <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
-                {log.title}
-              </h1>
-              <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                {log.date} &bull; {formatWallClock(log.startedAt)} – {formatWallClock(log.endedAt)}
-                {log.subtitle ? ` • ${log.subtitle}` : ''}
-              </p>
-            </div>
-          </div>
-
-          {/* Primary Actions */}
-          <div className="flex flex-wrap items-center gap-2">
             {canCreateDraft && (
               <button
                 type="button"
@@ -337,25 +524,126 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                   setShowConvertModal(true);
                 }}
                 data-testid="report-create-draft-btn"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0369A1] hover:bg-[#0284C7] text-white text-xs font-mono font-bold uppercase tracking-wider shadow-lg shadow-sky-900/30 transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-[#0369A1] hover:bg-[#0284C7] text-white text-xs font-mono font-bold uppercase tracking-wider shadow-md shadow-sky-900/30 transition-all cursor-pointer whitespace-nowrap"
               >
-                <FilePlus2 size={14} />
-                <span>Create Draft Event</span>
+                <FilePlus2 size={14} className="shrink-0" />
+                <span className="hidden sm:inline">Create Draft</span>
+                <span className="sm:hidden">Draft</span>
               </button>
             )}
+          </div>
+        </div>
+      </div>
 
+      <div className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
+        {/* Title, Post-Event Header Edit & Secondary Export Actions */}
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div className="space-y-1.5 flex-1 min-w-0">
+            <div className="inline-flex flex-wrap items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-600 dark:text-cyan-400">
+              <Timer size={13} />
+              <span>As-Run Event Log Report</span>
+              {orgDisplayName && (
+                <>
+                  <span className="text-slate-400">&bull;</span>
+                  <span className="text-slate-400">{orgDisplayName}</span>
+                </>
+              )}
+            </div>
+
+            {editingHeader && canEdit ? (
+              <div className="p-4 rounded-2xl bg-white dark:bg-[#121418] border border-cyan-500/40 space-y-3 mt-2 max-w-xl">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="report-edit-title" className="text-[10px] font-mono font-bold uppercase text-slate-400 block mb-1">
+                      Event Log Title
+                    </label>
+                    <input
+                      id="report-edit-title"
+                      type="text"
+                      value={log.title}
+                      onChange={(e) => {
+                        const nextTitle = e.target.value;
+                        const nextSlug = !log.isPublicReport ? slugifyLogTitle(nextTitle) : log.shareSlug;
+                        persistUpdate({ ...log, title: nextTitle, shareSlug: nextSlug, updatedAt: Date.now() }, false);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.12] text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="report-edit-subtitle" className="text-[10px] font-mono font-bold uppercase text-slate-400 block mb-1">
+                      Venue / Note
+                    </label>
+                    <input
+                      id="report-edit-subtitle"
+                      type="text"
+                      value={log.subtitle || ''}
+                      onChange={(e) => persistUpdate({ ...log, subtitle: e.target.value, updatedAt: Date.now() }, false)}
+                      placeholder="Venue or session note..."
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.12] text-xs text-slate-800 dark:text-slate-200 outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="report-edit-date" className="text-[10px] font-mono font-bold uppercase text-slate-400 block mb-1">
+                      Event Date
+                    </label>
+                    <input
+                      id="report-edit-date"
+                      type="date"
+                      value={log.date}
+                      onChange={(e) => persistUpdate({ ...log, date: e.target.value, updatedAt: Date.now() }, true)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.12] text-xs text-slate-800 dark:text-slate-200 outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setEditingHeader(false)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-mono font-bold cursor-pointer"
+                  >
+                    <Check size={13} /> Done Editing Details
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+                    {log.title}
+                  </h1>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingHeader(true)}
+                      data-testid="report-edit-header-btn"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200 dark:hover:bg-white/[0.12] text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      <Edit3 size={11} /> Edit Details
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1">
+                  {log.date} &bull; {formatWallClock(log.startedAt)} – {formatWallClock(log.endedAt)}
+                  {log.subtitle ? ` • ${log.subtitle}` : ''}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Export & Sharing Actions */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {canEdit && (
               <button
                 type="button"
                 onClick={() => setShowSharePanel((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-mono font-bold transition-colors cursor-pointer ${
-                  log.isPublicReport
+                className={`inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-mono font-bold transition-colors cursor-pointer ${
+                  log.isPublicReport && !isLocalOnlyLog
                     ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-600 dark:text-emerald-300'
                     : 'bg-white dark:bg-[#121418] border-slate-200 dark:border-[#22262E] text-slate-700 dark:text-slate-200 hover:border-cyan-500/40'
                 }`}
               >
                 <Share2 size={13} />
-                <span>{log.isPublicReport ? 'Shared Link On' : 'Share Report'}</span>
+                <span>{log.isPublicReport && !isLocalOnlyLog ? 'Shared Link On' : 'Share Report'}</span>
               </button>
             )}
 
@@ -363,26 +651,36 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
               type="button"
               onClick={handleCopyChapters}
               data-testid="report-copy-chapters-btn"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] hover:border-cyan-500/40 text-slate-700 dark:text-slate-200 text-xs font-mono font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] hover:border-cyan-500/40 text-slate-700 dark:text-slate-200 text-xs font-mono font-bold transition-colors cursor-pointer"
             >
               {copiedChapters ? <Check size={13} className="text-emerald-500" /> : <Youtube size={13} className="text-rose-500" />}
-              <span>{copiedChapters ? 'Copied Chapters!' : 'Copy Video Chapters'}</span>
+              <span>{copiedChapters ? 'Copied Chapters!' : 'Video Chapters'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadPdf}
-              disabled={isGeneratingPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] hover:border-cyan-500/40 text-slate-700 dark:text-slate-200 text-xs font-mono font-bold transition-colors cursor-pointer"
-            >
-              <Download size={13} />
-              <span>{isGeneratingPdf ? 'Building PDF...' : 'PDF'}</span>
-            </button>
+            {isResolvingLogo ? (
+              <button
+                type="button"
+                disabled
+                data-testid="report-export-pdf-btn"
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] opacity-60 text-slate-700 dark:text-slate-200 text-xs font-mono font-bold"
+              >
+                <Download size={13} />
+                <span>Preparing PDF...</span>
+              </button>
+            ) : (
+              <PdfExportButton
+                log={log}
+                orgName={orgDisplayName}
+                safeLogoUrl={safeLogoUrl}
+                onError={setPdfError}
+              />
+            )}
 
             <button
               type="button"
               onClick={() => exportEventLogCsv(log)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] hover:border-cyan-500/40 text-slate-700 dark:text-slate-200 text-xs font-mono font-bold transition-colors cursor-pointer"
+              data-testid="report-export-csv-btn"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] hover:border-cyan-500/40 text-slate-700 dark:text-slate-200 text-xs font-mono font-bold transition-colors cursor-pointer"
             >
               <FileSpreadsheet size={13} />
               <span>CSV</span>
@@ -390,63 +688,113 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
           </div>
         </div>
 
+        {/* Visible PDF Error Banner (Never Silently Swallowed!) */}
+        {pdfError && (
+          <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={15} className="shrink-0" />
+              <span>{pdfError}</span>
+            </div>
+            <button type="button" onClick={() => setPdfError(null)} className="text-xs font-mono font-bold underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Shareable Read-Only Link Popover Panel */}
         {showSharePanel && canEdit && (
           <div className="p-5 rounded-3xl bg-white dark:bg-[#121418] border border-cyan-500/35 shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
-            <div className="space-y-2.5 flex-1 min-w-0">
-              <div className="flex items-center gap-3">
-                <Globe size={18} className="text-cyan-500 shrink-0" />
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">Shareable Read-Only Timing Report</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Send this clean read-only link to pastors, conference organizers, or clients — zero login required.
-                  </p>
+            {isLocalOnlyLog ? (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 w-full">
+                <div className="flex items-start gap-3">
+                  <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-500 shrink-0">
+                    <WifiOff size={18} />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Cross-Device Share Links Require a Cloud Workspace
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed max-w-xl">
+                      This Event Log is stored locally in Offline Guest Booth mode, so a QR code or link wouldn&apos;t open on another person&apos;s phone yet. Use <strong>PDF</strong> or <strong>CSV</strong> to share offline, or sign into a Cloud Workspace to generate live cross-device report links.
+                    </p>
+                  </div>
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={handleToggleShare}
-                  data-testid="toggle-public-report-btn"
-                  className={`px-4 py-2 rounded-xl text-xs font-mono font-bold transition-colors cursor-pointer ${
-                    log.isPublicReport
-                      ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
-                      : 'bg-cyan-600 hover:bg-cyan-500 text-white'
-                  }`}
+                  onClick={() => {
+                    const slugToUse =
+                      !log.shareSlug || log.shareSlug.startsWith('event-log-')
+                        ? slugifyLogTitle(log.title)
+                        : log.shareSlug;
+                    if (!log.isPublicReport || log.shareSlug !== slugToUse) {
+                      persistUpdate({ ...log, isPublicReport: true, shareSlug: slugToUse, updatedAt: Date.now() }, true);
+                    }
+                    navigate(`/log/${slugToUse}`);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white/[0.08] hover:bg-slate-800 dark:hover:bg-white/[0.14] text-white text-xs font-mono font-bold shrink-0 cursor-pointer"
                 >
-                  {log.isPublicReport ? '● Public Link Enabled (Click to Turn Off)' : 'Enable Public Report Link'}
+                  <ExternalLink size={13} />
+                  <span>Preview Read-Only Here</span>
                 </button>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2.5 flex-1 min-w-0">
+                  <div className="flex items-center gap-3">
+                    <Globe size={18} className="text-cyan-500 shrink-0" />
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900 dark:text-white">Shareable Read-Only Timing Report</h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Send this clean read-only link or QR code to pastors, conference organizers, or clients — zero login required.
+                      </p>
+                    </div>
+                  </div>
 
-                {log.isPublicReport && (
-                  <div className="flex items-center gap-2 flex-1 min-w-[240px]">
-                    <input
-                      type="text"
-                      readOnly
-                      value={shareUrl}
-                      aria-label="Shareable Event Log report URL"
-                      className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.1] text-xs font-mono text-slate-700 dark:text-cyan-300"
-                    />
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     <button
                       type="button"
-                      onClick={handleCopyShareUrl}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 dark:bg-white/[0.1] text-white text-xs font-mono font-bold cursor-pointer"
+                      onClick={handleToggleShare}
+                      data-testid="toggle-public-report-btn"
+                      className={`px-4 py-2 rounded-xl text-xs font-mono font-bold transition-colors cursor-pointer ${
+                        log.isPublicReport
+                          ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-600 dark:text-emerald-300'
+                          : 'bg-cyan-600 hover:bg-cyan-500 text-white'
+                      }`}
                     >
-                      {copiedShareUrl ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                      <span>{copiedShareUrl ? 'Copied' : 'Copy'}</span>
+                      {log.isPublicReport ? '● Public Link Enabled (Click to Turn Off)' : 'Enable Public Report Link'}
                     </button>
+
+                    {log.isPublicReport && (
+                      <div className="flex items-center gap-2 flex-1 min-w-[240px]">
+                        <input
+                          type="text"
+                          readOnly
+                          value={shareUrl}
+                          aria-label="Shareable Event Log report URL"
+                          className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.1] text-xs font-mono text-slate-700 dark:text-cyan-300"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCopyShareUrl}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 dark:bg-white/[0.1] text-white text-xs font-mono font-bold cursor-pointer"
+                        >
+                          {copiedShareUrl ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                          <span>{copiedShareUrl ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {log.isPublicReport && (
+                  <div className="p-2.5 rounded-2xl bg-white border border-slate-200 shrink-0 flex flex-col items-center gap-1">
+                    <QRCode value={shareUrl} size={84} />
+                    <span className="text-[9px] font-mono font-bold text-slate-600 uppercase flex items-center gap-1">
+                      <QrCode size={10} /> Scan Report
+                    </span>
                   </div>
                 )}
-              </div>
-            </div>
-
-            {log.isPublicReport && (
-              <div className="p-2.5 rounded-2xl bg-white border border-slate-200 shrink-0 flex flex-col items-center gap-1">
-                <QRCode value={shareUrl} size={84} />
-                <span className="text-[9px] font-mono font-bold text-slate-600 uppercase flex items-center gap-1">
-                  <QrCode size={10} /> Scan Report
-                </span>
-              </div>
+              </>
             )}
           </div>
         )}
@@ -521,7 +869,7 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
           </div>
         </div>
 
-        {/* Category Breakdown (Clean Vertical Progress Rows — Phone & PDF Friendly!) */}
+        {/* Category Breakdown (Clean Vertical Progress Rows — Phone & PDF Friendly) */}
         {stats.categoryBreakdown.length > 0 && (
           <section className="p-6 rounded-3xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -583,26 +931,46 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
 
         {/* Full As-Run Timestamped Table */}
         <section className="rounded-3xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-100 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
+          <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-mono font-bold uppercase tracking-widest text-slate-500 dark:text-slate-400">
               Full Timestamped As-Run Breakdown
             </h2>
             {canEdit && (
-              <button
-                type="button"
-                onClick={() => setShowTrimModal(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-              >
-                <Scissors size={12} /> Trim Final Slot
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInsertDraft({
+                      title: '',
+                      mins: '5',
+                      category: 'Talk',
+                      afterIdx: log.slots.length - 1,
+                    });
+                    setShowInsertModal(true);
+                  }}
+                  data-testid="report-insert-segment-btn"
+                  className="inline-flex items-center gap-1 text-xs font-mono font-bold text-cyan-600 dark:text-cyan-400 hover:underline cursor-pointer"
+                >
+                  <Plus size={13} /> Add Missed Segment
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTrimModal(true)}
+                  className="inline-flex items-center gap-1 text-xs font-mono font-bold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                >
+                  <Scissors size={12} /> Trim Final Slot
+                </button>
+              </div>
             )}
           </div>
 
           <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
             {stats.computedSlots.map((slot) => {
               const isEditing = editingSlotId === slot.id;
+              const isSplitting = splittingSlotId === slot.id;
               const mins = Math.floor(slot.effectiveDurationSeconds / 60);
               const secs = slot.effectiveDurationSeconds % 60;
+              const canSplit = slot.effectiveDurationSeconds >= 10;
 
               return (
                 <div key={slot.id} className="p-4 sm:px-6 hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition-colors">
@@ -645,15 +1013,19 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                           onClick={() => {
                             if (isEditing) {
                               setEditingSlotId(null);
+                              setSplittingSlotId(null);
+                              setConfirmDeleteSlotId(null);
                             } else {
                               setDurationDraft({ mins: String(mins), secs: String(secs).padStart(2, '0') });
                               setEditingSlotId(slot.id);
+                              setSplittingSlotId(null);
+                              setConfirmDeleteSlotId(null);
                             }
                           }}
                           aria-label={`Edit segment ${slot.index}`}
-                          className="p-2 rounded-xl bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200 dark:hover:bg-white/[0.12] text-slate-600 dark:text-slate-300 cursor-pointer"
+                          className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200 dark:hover:bg-white/[0.12] text-slate-600 dark:text-slate-300 cursor-pointer"
                         >
-                          <Edit3 size={13} />
+                          <Edit3 size={14} />
                         </button>
                       )}
                     </div>
@@ -666,14 +1038,14 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                         <input
                           type="text"
                           value={slot.title}
-                          onChange={(e) => void persistUpdate(updateLoggedSlot(log, slot.id, { title: e.target.value }))}
+                          onChange={(e) => persistUpdate(updateLoggedSlot(log, slot.id, { title: e.target.value }), false)}
                           placeholder="Segment title"
                           className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.1] text-xs font-bold text-slate-900 dark:text-white"
                         />
                         <input
                           type="text"
                           value={slot.speaker}
-                          onChange={(e) => void persistUpdate(updateLoggedSlot(log, slot.id, { speaker: e.target.value }))}
+                          onChange={(e) => persistUpdate(updateLoggedSlot(log, slot.id, { speaker: e.target.value }), false)}
                           placeholder="Speaker / Lead"
                           className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.1] text-xs text-slate-800 dark:text-slate-200"
                         />
@@ -684,7 +1056,7 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                           <button
                             key={cat}
                             type="button"
-                            onClick={() => void persistUpdate(updateLoggedSlot(log, slot.id, { category: cat }))}
+                            onClick={() => persistUpdate(updateLoggedSlot(log, slot.id, { category: cat }), true)}
                             className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border cursor-pointer ${
                               slot.category === cat
                                 ? 'bg-cyan-500/20 border-cyan-400 text-cyan-600 dark:text-cyan-200'
@@ -699,7 +1071,7 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                       <textarea
                         rows={2}
                         value={slot.notes}
-                        onChange={(e) => void persistUpdate(updateLoggedSlot(log, slot.id, { notes: e.target.value }))}
+                        onChange={(e) => persistUpdate(updateLoggedSlot(log, slot.id, { notes: e.target.value }), false)}
                         placeholder="Notes..."
                         className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#090B0F] border border-slate-200 dark:border-white/[0.1] text-xs text-slate-800 dark:text-slate-200 resize-none"
                       />
@@ -733,7 +1105,7 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                                 (parseInt(durationDraft.mins || '0', 10) || 0) * 60 +
                                   Math.min(59, parseInt(durationDraft.secs || '0', 10) || 0)
                               );
-                              void persistUpdate(updateLoggedSlot(log, slot.id, { durationSeconds: total }));
+                              persistUpdate(updateLoggedSlot(log, slot.id, { durationSeconds: total }), true);
                               setEditingSlotId(null);
                             }}
                             className="px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold cursor-pointer"
@@ -742,12 +1114,31 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                           </button>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canSplit && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const half = Math.floor(slot.effectiveDurationSeconds / 2);
+                                setSplitDraft({
+                                  mins: String(Math.floor(half / 60)),
+                                  secs: String(half % 60).padStart(2, '0'),
+                                  title: `${slot.title} (Part 2)`,
+                                });
+                                setSplittingSlotId(isSplitting ? null : slot.id);
+                              }}
+                              data-testid={`split-slot-btn-${slot.index}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-600 dark:text-sky-300 text-xs font-mono font-bold cursor-pointer"
+                            >
+                              <Split size={12} /> Split
+                            </button>
+                          )}
+
                           {slot.index > 1 && (
                             <button
                               type="button"
                               onClick={() => {
-                                void persistUpdate(mergeSlotWithPrevious(log, slot.index - 1));
+                                persistUpdate(mergeSlotWithPrevious(log, slot.index - 1), true);
                                 setEditingSlotId(null);
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-white/[0.06] text-xs font-mono text-slate-600 dark:text-slate-300 cursor-pointer"
@@ -755,20 +1146,94 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
                               <Merge size={12} /> Merge Up
                             </button>
                           )}
+
                           {log.slots.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void persistUpdate(deleteSlotFromLog(log, slot.index - 1));
-                                setEditingSlotId(null);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-mono text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                            >
-                              <Trash2 size={12} /> Remove
-                            </button>
+                            confirmDeleteSlotId === slot.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    persistUpdate(deleteSlotFromLog(log, slot.index - 1), true);
+                                    setEditingSlotId(null);
+                                    setConfirmDeleteSlotId(null);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold cursor-pointer"
+                                >
+                                  Confirm Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSlotId(null)}
+                                  className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-white/[0.08] text-xs font-mono text-slate-600 dark:text-slate-300 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteSlotId(slot.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-mono text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                              >
+                                <Trash2 size={12} /> Remove
+                              </button>
+                            )
                           )}
                         </div>
                       </div>
+
+                      {/* Split Segment Sub-Panel (Recovery when operator missed a tap!) */}
+                      {isSplitting && (
+                        <div className="p-3.5 rounded-2xl bg-sky-500/10 border border-sky-500/30 space-y-2.5">
+                          <div className="text-[11px] font-mono font-bold text-sky-700 dark:text-sky-300">
+                            Split Segment #{slot.index} (Total {formatStopwatch(slot.effectiveDurationSeconds)}) into Two Contiguous Segments
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                            <span>Part 1 ends at:</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={999}
+                              aria-label="Split minutes"
+                              value={splitDraft.mins}
+                              onChange={(e) => setSplitDraft((p) => ({ ...p, mins: e.target.value }))}
+                              className="w-14 px-2 py-1 rounded-lg bg-white dark:bg-[#090B0F] border border-sky-400/40 text-center font-bold"
+                            />
+                            <span>m</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={59}
+                              aria-label="Split seconds"
+                              value={splitDraft.secs}
+                              onChange={(e) => setSplitDraft((p) => ({ ...p, secs: e.target.value }))}
+                              className="w-14 px-2 py-1 rounded-lg bg-white dark:bg-[#090B0F] border border-sky-400/40 text-center font-bold"
+                            />
+                            <span>s</span>
+                            <input
+                              type="text"
+                              value={splitDraft.title}
+                              onChange={(e) => setSplitDraft((p) => ({ ...p, title: e.target.value }))}
+                              placeholder="Part 2 Title"
+                              className="flex-1 min-w-[160px] px-3 py-1 rounded-lg bg-white dark:bg-[#090B0F] border border-sky-400/40 text-xs font-sans font-semibold"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const atSec =
+                                  (parseInt(splitDraft.mins || '0', 10) || 0) * 60 +
+                                  Math.min(59, parseInt(splitDraft.secs || '0', 10) || 0);
+                                persistUpdate(splitLoggedSlot(log, slot.index - 1, atSec, splitDraft.title), true);
+                                setSplittingSlotId(null);
+                                setEditingSlotId(null);
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer"
+                            >
+                              Apply Split
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -787,6 +1252,113 @@ export const EventLogReport: React.FC<EventLogReportProps> = ({
           </footer>
         )}
       </div>
+
+      {/* Insert Missed Segment Modal */}
+      {showInsertModal && canEdit && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-[260] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-[#060709]/80 backdrop-blur-md" onClick={() => setShowInsertModal(false)} />
+          <div className="relative w-full max-w-md bg-[#111318] border border-white/[0.1] rounded-3xl p-6 text-white space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold flex items-center gap-2">
+              <Plus size={16} className="text-cyan-400" /> Add Missed Segment
+            </h3>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label htmlFor="insert-seg-title" className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                  Segment Title
+                </label>
+                <input
+                  id="insert-seg-title"
+                  type="text"
+                  value={insertDraft.title}
+                  onChange={(e) => setInsertDraft((p) => ({ ...p, title: e.target.value }))}
+                  placeholder="e.g. Announcements, Choir Encore..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#090B0F] border border-white/15 text-white font-semibold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="insert-seg-mins" className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                    Duration (Minutes)
+                  </label>
+                  <input
+                    id="insert-seg-mins"
+                    type="number"
+                    min={1}
+                    max={600}
+                    value={insertDraft.mins}
+                    onChange={(e) => setInsertDraft((p) => ({ ...p, mins: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[#090B0F] border border-white/15 text-white font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="insert-seg-cat" className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                    Category
+                  </label>
+                  <select
+                    id="insert-seg-cat"
+                    value={insertDraft.category}
+                    onChange={(e) => setInsertDraft((p) => ({ ...p, category: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-[#090B0F] border border-white/15 text-white font-mono"
+                  >
+                    {LOGGER_QUICK_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="insert-seg-pos" className="text-[10px] font-mono uppercase text-slate-400 block mb-1">
+                  Position in Log
+                </label>
+                <select
+                  id="insert-seg-pos"
+                  value={insertDraft.afterIdx}
+                  onChange={(e) => setInsertDraft((p) => ({ ...p, afterIdx: parseInt(e.target.value, 10) }))}
+                  className="w-full px-3 py-2 rounded-xl bg-[#090B0F] border border-white/15 text-white font-mono"
+                >
+                  <option value={-1}>At the beginning (Slot #1)</option>
+                  {log.slots.map((s, idx) => (
+                    <option key={s.id} value={idx}>
+                      After #{idx + 1} — {s.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowInsertModal(false)} className="px-3.5 py-2 rounded-xl text-xs font-mono text-slate-400 hover:text-white">
+                Cancel
+              </button>
+              <button type="button" onClick={handleInsertSegment} className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-mono font-bold cursor-pointer">
+                Add Segment
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resume Logging Confirmation Modal */}
+      {showResumeConfirm && canEdit && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-[260] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-[#060709]/80 backdrop-blur-md" onClick={() => setShowResumeConfirm(false)} />
+          <div className="relative w-full max-w-sm bg-[#111318] border border-white/[0.1] rounded-3xl p-6 text-white space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold flex items-center gap-2">
+              <Play size={16} className="text-amber-400" /> Resume Live Logging?
+            </h3>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              This will reopen <strong>{log.title}</strong> and start a fresh Segment #{log.slots.length + 1} counting up from 00:00 while preserving all existing segments.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setShowResumeConfirm(false)} className="px-3.5 py-2 rounded-xl text-xs font-mono text-slate-400 hover:text-white">
+                Cancel
+              </button>
+              <button type="button" onClick={handleResumeLogging} className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#090B0F] text-xs font-mono font-bold cursor-pointer">
+                Resume Live
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Trim Final Slot Modal */}
       {showTrimModal && canEdit && (

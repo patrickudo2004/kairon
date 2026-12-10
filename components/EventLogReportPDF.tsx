@@ -185,19 +185,21 @@ const EventLogReportPDF: React.FC<EventLogReportPDFProps> = ({
   stats,
   orgName = 'Kairon Studio',
   logoUrl,
-}) => (
+}) => {
+  const safeLogo = logoUrl && /^data:image\/(png|jpeg|jpg);base64,/i.test(logoUrl) ? logoUrl : undefined;
+  return (
   <Document title={`${log.title} — As-Run Timing Report`}>
     <Page size="A4" style={styles.page}>
-      <View style={styles.header}>
+      <View style={styles.header} fixed>
         <View style={{ flex: 1 }}>
           <Text style={styles.badge}>AS-RUN EVENT LOG TIMING REPORT &bull; {orgName}</Text>
           <Text style={styles.title}>{log.title}</Text>
           <Text style={styles.subtitle}>
-            {log.date} &bull; {formatWallClock(log.startedAt)} – {formatWallClock(log.endedAt)}
+            {log.date} &bull; {formatWallClock(log.startedAt)} - {formatWallClock(log.endedAt)}
             {log.subtitle ? ` • ${log.subtitle}` : ''}
           </Text>
         </View>
-        {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
+        {safeLogo ? <Image src={safeLogo} style={styles.logo} /> : null}
       </View>
 
       <View style={styles.kpiRow}>
@@ -250,7 +252,7 @@ const EventLogReportPDF: React.FC<EventLogReportPDFProps> = ({
 
       <Text style={styles.sectionTitle}>Timestamped As-Run Segment Breakdown</Text>
       <View style={styles.table}>
-        <View style={styles.tableHeader}>
+        <View style={styles.tableHeader} fixed>
           <Text style={[styles.th, { width: '6%' }]}>#</Text>
           <Text style={[styles.th, { width: '16%' }]}>Clock</Text>
           <Text style={[styles.th, { width: '11%' }]}>Offset</Text>
@@ -280,11 +282,12 @@ const EventLogReportPDF: React.FC<EventLogReportPDFProps> = ({
       </View>
 
       <View style={styles.footer} fixed>
-        <Text>Logged with Kairon Studio — As-Run Event Logger</Text>
+        <Text>Logged with Kairon Studio - As-Run Event Logger</Text>
         <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
       </View>
     </Page>
   </Document>
-);
+  );
+};
 
 export default EventLogReportPDF;

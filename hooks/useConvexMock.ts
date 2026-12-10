@@ -11,6 +11,11 @@ function safeJsonParse<T>(raw: string | null, fallback: T): T {
     }
 }
 
+function safeJsonArray<T = any>(raw: string | null): T[] {
+    const parsed = safeJsonParse<unknown>(raw, []);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+}
+
 const isTestBypass = () => {
     try {
         if (typeof window !== 'undefined') {
@@ -101,6 +106,10 @@ export const useQuery = (query: any, args: any) => {
         return realVal;
     }
 
+    if (args === 'skip') {
+        return undefined;
+    }
+
     let path = '';
     if (typeof query === 'string') {
         path = query;
@@ -183,14 +192,14 @@ export const useQuery = (query: any, args: any) => {
         return list.filter((i) => i.status === 'new').length;
     }
     if (path.includes('listEventLogs')) {
-        return safeJsonParse<any[]>(localStorage.getItem('kairon_offline_event_logs'), []);
+        return safeJsonArray(localStorage.getItem('kairon_offline_event_logs'));
     }
     if (path.includes('getEventLogById')) {
-        const list = safeJsonParse<any[]>(localStorage.getItem('kairon_offline_event_logs'), []);
+        const list = safeJsonArray(localStorage.getItem('kairon_offline_event_logs'));
         return list.find((l) => l.id === args?.id || l._id === args?.id) || null;
     }
     if (path.includes('getPublicEventLogBySlug')) {
-        const list = safeJsonParse<any[]>(localStorage.getItem('kairon_offline_event_logs'), []);
+        const list = safeJsonArray(localStorage.getItem('kairon_offline_event_logs'));
         const found = list.find((l) => l.isPublicReport && (l.shareSlug === args?.slug || l.id === args?.slug));
         return found ? { ...found, organizationName: 'Local Studio Workspace' } : null;
     }
@@ -276,7 +285,7 @@ export const useMutation = (mutation: any) => {
             return { success: true };
         }
         if (path.includes('startEventLog')) {
-            const list = safeJsonParse<any[]>(localStorage.getItem('kairon_offline_event_logs'), []);
+            const list = safeJsonArray(localStorage.getItem('kairon_offline_event_logs'));
             const now = Date.now();
             const id = `local-log-${now}-${Math.random().toString(36).slice(2, 6)}`;
             const title = (args.title || '').trim() || `Event Log — ${new Date(now).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
@@ -317,7 +326,7 @@ export const useMutation = (mutation: any) => {
             return { id };
         }
         if (path.includes('saveEventLogState')) {
-            const list = safeJsonParse<any[]>(localStorage.getItem('kairon_offline_event_logs'), []);
+            const list = safeJsonArray(localStorage.getItem('kairon_offline_event_logs'));
             const next = list.map((item) =>
                 item.id === args.id || item._id === args.id
                     ? { ...item, ...args, updatedAt: Date.now() }
@@ -328,7 +337,7 @@ export const useMutation = (mutation: any) => {
             return { success: true };
         }
         if (path.includes('deleteEventLog')) {
-            const list = safeJsonParse<any[]>(localStorage.getItem('kairon_offline_event_logs'), []);
+            const list = safeJsonArray(localStorage.getItem('kairon_offline_event_logs'));
             const next = list.filter((item) => item.id !== args.id && item._id !== args.id);
             localStorage.setItem('kairon_offline_event_logs', JSON.stringify(next));
             window.dispatchEvent(new Event('kairon_event_logs_updated'));

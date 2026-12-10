@@ -33,6 +33,7 @@ import {
   LOGGER_QUICK_CATEGORIES,
   mergeSlotWithPrevious,
   nudgeActiveBoundary,
+  reopenEventLog,
   togglePauseEventLog,
   trimFinalSlot,
   updateLoggedSlot,
@@ -80,6 +81,7 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [expandedSlotId, setExpandedSlotId] = useState<string | null>(null);
   const [durationDrafts, setDurationDrafts] = useState<Record<string, { mins: string; secs: string }>>({});
+  const [confirmDeleteSlotId, setConfirmDeleteSlotId] = useState<string | null>(null);
   const [trimMinsInput, setTrimMinsInput] = useState('15');
   const [showTrimPanel, setShowTrimPanel] = useState(false);
 
@@ -304,20 +306,32 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
         <Timer size={32} className="mx-auto text-cyan-500" />
         <h2 className="text-lg font-bold text-slate-900 dark:text-white">Event Log Completed</h2>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          <strong>{log.title}</strong> has already concluded. Open its Timing Report to review, fine-tune durations, share, or create a Draft Event.
+          <strong>{log.title}</strong> has concluded. Open its Timing Report to polish titles, split/edit segments, share, or create a Draft Event — or resume logging a new segment.
         </p>
-        <div className="flex justify-center gap-3">
+        <div className="flex flex-wrap justify-center gap-2.5">
           <button
             type="button"
             onClick={() => navigate('/logger')}
-            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 text-xs font-mono font-bold"
+            className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200 text-xs font-mono font-bold cursor-pointer"
           >
             All Logs
           </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                const resumed = reopenEventLog(log, Date.now(), actorName);
+                persistLog(resumed, true);
+              }}
+              className="px-4 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-600 dark:text-amber-300 text-xs font-mono font-bold cursor-pointer"
+            >
+              Resume Logging
+            </button>
+          )}
           <button
             type="button"
             onClick={() => navigate(`/logger/${log.id}/report`)}
-            className="px-5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-mono font-bold"
+            className="px-5 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-mono font-bold cursor-pointer"
           >
             Open Timing Report
           </button>
@@ -342,9 +356,10 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
               type="button"
               onClick={() => navigate('/logger')}
               aria-label="Back to Event Logger Hub"
-              className="p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/[0.1] text-slate-200 hover:text-white text-xs font-mono font-bold transition-colors shrink-0 cursor-pointer"
             >
-              <ArrowLeft size={16} />
+              <ArrowLeft size={17} />
+              <span className="hidden sm:inline">Logs</span>
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -377,9 +392,9 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
                 type="button"
                 onClick={handleTogglePause}
                 aria-label={isPaused ? 'Resume event log' : 'Pause event log'}
-                className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-white text-xs font-mono font-bold transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.1] text-white text-xs font-mono font-bold transition-colors cursor-pointer"
               >
-                {isPaused ? <Play size={14} fill="currentColor" /> : <Pause size={14} />}
+                {isPaused ? <Play size={15} fill="currentColor" /> : <Pause size={15} />}
                 <span className="hidden sm:inline">{isPaused ? 'Resume' : 'Pause'}</span>
               </button>
 
@@ -387,7 +402,7 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
                 type="button"
                 onClick={handleNextSlot}
                 data-testid="logger-next-slot-btn"
-                className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.98] text-[#051019] text-xs font-mono font-black uppercase tracking-wider shadow-lg shadow-cyan-500/25 transition-all cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 sm:px-5 rounded-xl bg-cyan-500 hover:bg-cyan-400 active:scale-[0.98] text-[#051019] text-xs font-mono font-black uppercase tracking-wider shadow-lg shadow-cyan-500/25 transition-all cursor-pointer whitespace-nowrap"
               >
                 <span>Next Slot</span>
                 <ArrowRight size={15} />
@@ -396,10 +411,10 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
               <HoldToConfirmButton
                 durationMs={1200}
                 onConfirm={handleEndLog}
-                label="End"
+                label="End Log"
                 holdingLabel="Ending"
                 tapHintLabel="Hold 1.2s"
-                className="px-3 py-2.5 text-xs font-mono font-bold"
+                className="min-h-[44px] px-3 py-2 text-xs font-mono font-bold whitespace-nowrap"
                 title="Press and hold 1.2 seconds to conclude Event Log and open Timing Report"
               />
             </div>
@@ -410,7 +425,7 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
       {/* Main Content Area */}
       <div className="p-4 md:p-6 space-y-5">
         {/* Editable Log Title & Sync Status Row */}
-        <div className="p-4 md:p-5 rounded-3xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="p-4 md:p-5 rounded-3xl bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#22262E] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="event-log-title" className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 block mb-1">
@@ -889,13 +904,35 @@ export const EventLoggerLive: React.FC<EventLoggerLiveProps> = ({
                                     <Merge size={12} /> Merge Up
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteSlot(realIndex)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 text-[11px] font-mono font-bold cursor-pointer"
-                                >
-                                  <Trash2 size={12} /> Remove
-                                </button>
+                                {confirmDeleteSlotId === slot.id ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleDeleteSlot(realIndex);
+                                        setConfirmDeleteSlotId(null);
+                                      }}
+                                      className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-mono font-bold cursor-pointer"
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteSlotId(null)}
+                                      className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-white/[0.08] text-slate-600 dark:text-slate-300 text-[11px] font-mono cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteSlotId(slot.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10 text-[11px] font-mono font-bold cursor-pointer"
+                                  >
+                                    <Trash2 size={12} /> Remove
+                                  </button>
+                                )}
                               </div>
                             </div>
                           )}

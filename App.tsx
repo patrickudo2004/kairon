@@ -79,6 +79,7 @@ import { BetaFeedbackModal, isOwnerFeedbackEmail } from './components/BetaFeedba
 import { BetaFeedbackInbox } from './components/BetaFeedbackInbox';
 import { EventLoggerHub } from './components/EventLoggerHub';
 import { EventLoggerLive } from './components/EventLoggerLive';
+import { EventLoggerErrorBoundary } from './components/EventLoggerErrorBoundary';
 import { checkForUpdates, UpdateCheckResult } from './services/updateService';
 const EventLogReport = React.lazy(() => import('./components/EventLogReport'));
 
@@ -624,6 +625,12 @@ const AppContent: React.FC = () => {
       window.removeEventListener('kairon_master_session_changed', syncMasterSession);
     };
   }, []);
+
+  // Reset primary canvas scroll position when switching top-level views (e.g. Report -> Event Logger Hub)
+  useEffect(() => {
+    const mainEl = document.getElementById('main-content');
+    if (mainEl) mainEl.scrollTop = 0;
+  }, [location.pathname]);
 
   // Startup storage hygiene: cleanse contaminated test flags and stale ghost timers
   useEffect(() => {
@@ -3926,15 +3933,15 @@ const AppContent: React.FC = () => {
 
         {/* ZONE B: Center Primary Canvas */}
         <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 overflow-y-auto pb-36 lg:pb-8 relative custom-scrollbar">
-          {/* Venue Dock (Pill Switcher) */}
-          {hasSession && (
+          {/* Venue Dock (Pill Switcher — suppressed on Event Logger to avoid sticky overlap) */}
+          {hasSession && !location.pathname.startsWith('/logger') && (
             <VenueDock 
               activeSessions={activeSessions}
               selectedLiveId={selectedLiveId}
               onSelect={setSelectedLiveId}
             />
           )}
-          <div className={hasSession ? "max-w-7xl mx-auto px-4 pb-4 pt-1 md:p-6 h-full" : "w-full h-full"}>
+          <div className={hasSession ? (location.pathname.startsWith('/logger') ? "w-full h-full" : "max-w-7xl mx-auto px-4 pb-4 pt-1 md:p-6 h-full") : "w-full h-full"}>
             <ConfirmationModal
               isOpen={isInterlockOpen}
               title="Concurrent Event Detected"
@@ -3967,43 +3974,50 @@ const AppContent: React.FC = () => {
                 <Route
                   path="/logger"
                   element={
-                    <EventLoggerHub
-                      activeOrg={activeOrg}
-                      userRole={userRole}
-                      actorName={profile?.fullName || user?.email?.split('@')[0] || 'Operator'}
-                      isOfflineBooth={isBoothMode}
-                      onCreateDraftFromLog={(draft) => handleCreateDraftFromEventLog(draft)}
-                    />
+                    <EventLoggerErrorBoundary backHref="/" backLabel="Back to Dashboard">
+                      <EventLoggerHub
+                        activeOrg={activeOrg}
+                        userRole={userRole}
+                        actorName={profile?.fullName || user?.email?.split('@')[0] || 'Operator'}
+                        isOfflineBooth={isBoothMode}
+                        onCreateDraftFromLog={(draft) => handleCreateDraftFromEventLog(draft)}
+                      />
+                    </EventLoggerErrorBoundary>
                   }
                 />
                 <Route
                   path="/logger/:id"
                   element={
-                    <EventLoggerLive
-                      activeOrg={activeOrg}
-                      userRole={userRole}
-                      actorName={profile?.fullName || user?.email?.split('@')[0] || 'Operator'}
-                      isOfflineBooth={isBoothMode}
-                    />
+                    <EventLoggerErrorBoundary backHref="/logger" backLabel="Back to Event Logs">
+                      <EventLoggerLive
+                        activeOrg={activeOrg}
+                        userRole={userRole}
+                        actorName={profile?.fullName || user?.email?.split('@')[0] || 'Operator'}
+                        isOfflineBooth={isBoothMode}
+                      />
+                    </EventLoggerErrorBoundary>
                   }
                 />
                 <Route
                   path="/logger/:id/report"
                   element={
-                    <React.Suspense
-                      fallback={
-                        <div className="flex h-64 items-center justify-center">
-                          <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
-                        </div>
-                      }
-                    >
-                      <EventLogReport
-                        activeOrg={activeOrg}
-                        userRole={userRole}
-                        isOfflineBooth={isBoothMode}
-                        onCreateDraftFromLog={(draft) => handleCreateDraftFromEventLog(draft)}
-                      />
-                    </React.Suspense>
+                    <EventLoggerErrorBoundary backHref="/logger" backLabel="Back to Event Logs">
+                      <React.Suspense
+                        fallback={
+                          <div className="flex h-64 items-center justify-center">
+                            <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+                          </div>
+                        }
+                      >
+                        <EventLogReport
+                          activeOrg={activeOrg}
+                          userRole={userRole}
+                          actorName={profile?.fullName || user?.email?.split('@')[0] || 'Operator'}
+                          isOfflineBooth={isBoothMode}
+                          onCreateDraftFromLog={(draft) => handleCreateDraftFromEventLog(draft)}
+                        />
+                      </React.Suspense>
+                    </EventLoggerErrorBoundary>
                   }
                 />
                 <Route
@@ -4453,7 +4467,7 @@ const AppContent: React.FC = () => {
         </div>
       )}
 
-      {!isElectronRuntime && (typeof window !== 'undefined' && window.innerWidth < 768) && canControlLive && (displayProgram && displayProgram.slots.length > 0) && !pipWindow && !isFloatingBridgeOpen && (
+      {!isElectronRuntime && !location.pathname.startsWith('/logger') && (typeof window !== 'undefined' && window.innerWidth < 768) && canControlLive && (displayProgram && displayProgram.slots.length > 0) && !pipWindow && !isFloatingBridgeOpen && (
         <MobileFlightBridge
           program={displayProgram}
           currentSlotIndex={displayCurrentSlotIndex}
@@ -4614,10 +4628,38 @@ const StandaloneDispatcher: React.FC = () => {
   const isCookiesRoute = currentRouteToken === 'cookies' || pathLower === '/cookies';
   const isAccessibilityRoute = currentRouteToken === 'accessibility' || pathLower === '/accessibility';
   const isWelcomeRoute = currentRouteToken === 'welcome' || pathLower === '/welcome';
-  const rawTokenCase = hashLower.startsWith('#/')
+  const rawTokenCase = (hashLower.startsWith('#/')
     ? (location.hash || '').replace(/^#\//, '').split('?')[0]
-    : (location.pathname || '').replace(/^\//, '').split('?')[0];
+    : (location.pathname || '').replace(/^\//, '').split('?')[0]
+  ).replace(/\/+$/, '');
   const publicEventLogMatch = rawTokenCase.match(/^log\/([^/?#]+)$/i);
+
+  // Check public /log/:slug FIRST so slugs starting with "stage-", "tv-", "crew-", "public-", etc.
+  // are never hijacked by monitor route regexes below!
+  if (publicEventLogMatch) {
+    let safeSlug = publicEventLogMatch[1];
+    try {
+      safeSlug = decodeURIComponent(publicEventLogMatch[1]);
+    } catch {
+      safeSlug = publicEventLogMatch[1];
+    }
+    return (
+      <EventLoggerErrorBoundary backHref="/" backLabel="Visit Kairon Studio" allowOfflineFallback={false}>
+        <React.Suspense
+          fallback={
+            <div className="flex h-screen items-center justify-center bg-[#060709]">
+              <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
+            </div>
+          }
+        >
+          <EventLogReport
+            isPublicStandalone
+            slugOverride={safeSlug}
+          />
+        </React.Suspense>
+      </EventLoggerErrorBoundary>
+    );
+  }
 
   if (isTvRoute) return <TVWrapper />;
   if (isStageRoute) return <StageWrapper />;
@@ -4627,22 +4669,6 @@ const StandaloneDispatcher: React.FC = () => {
   if (isPortalRoute) return <PublicPortal />;
   if (isBridgeRoute) return <FlightBridgeStandaloneView />;
   if (isDesktopAuthRoute) return <DesktopAuthApproval />;
-  if (publicEventLogMatch) {
-    return (
-      <React.Suspense
-        fallback={
-          <div className="flex h-screen items-center justify-center bg-[#060709]">
-            <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
-          </div>
-        }
-      >
-        <EventLogReport
-          isPublicStandalone
-          slugOverride={decodeURIComponent(publicEventLogMatch[1])}
-        />
-      </React.Suspense>
-    );
-  }
   if (isPrivacyRoute) return <PrivacyPolicyPage />;
   if (isTermsRoute) return <TermsOfServicePage />;
   if (isCookiesRoute) return <CookieNoticePage />;

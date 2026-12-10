@@ -532,6 +532,105 @@ export function trimFinalSlot(log: EventLog, newDurationSeconds: number, nowMs: 
   return recalculateCompletedTimeline({ ...completedBase, slots, updatedAt: nowMs });
 }
 
+/**
+ * Splits a completed segment into two contiguous segments at `splitAtSeconds`,
+ * keeping total event runtime 100% invariant (clamped so each half keeps >= 5s).
+ */
+export function splitLoggedSlot(
+  log: EventLog,
+  slotIndex: number,
+  splitAtSeconds: number,
+  secondTitle?: string,
+  nowMs: number = Date.now()
+): EventLog {
+  if (slotIndex < 0 || slotIndex >= log.slots.length) return log;
+  const target = log.slots[slotIndex];
+  const totalSec = Math.max(10, Math.round(target.durationSeconds || 0));
+  if (totalSec < 10) return log;
+
+  const firstSec = Math.max(5, Math.min(totalSec - 5, Math.round(splitAtSeconds)));
+  const secondSec = totalSec - firstSec;
+
+  const firstHalf: LoggedSlot = {
+    ...target,
+    durationSeconds: firstSec,
+  };
+  const secondHalf: LoggedSlot = {
+    id: `log-slot-${generateUUID()}`,
+    title: (secondTitle || '').trim() || `${target.title} (Part 2)`,
+    speaker: target.speaker || '',
+    category: target.category || 'Talk',
+    notes: '',
+    startedAt: target.startedAt + firstSec * 1000,
+    endedAt: target.endedAt ?? target.startedAt + totalSec * 1000,
+    pausedMs: 0,
+    durationSeconds: secondSec,
+  };
+
+  const slots = [...log.slots];
+  slots.splice(slotIndex, 1, firstHalf, secondHalf);
+  return recalculateCompletedTimeline({ ...log, slots, updatedAt: nowMs });
+}
+
+/**
+ * Inserts a missed segment right after `afterIndex` (or at the start if afterIndex < 0)
+ * and recalculates contiguous timestamps cleanly.
+ */
+export function insertLoggedSlotAfter(
+  log: EventLog,
+  afterIndex: number,
+  title: string = 'Inserted Segment',
+  durationSeconds: number = 300,
+  category: string = 'Talk',
+  nowMs: number = Date.now()
+): EventLog {
+  const safeDur = Math.max(5, Math.round(durationSeconds));
+  const newSlot: LoggedSlot = {
+    id: `log-slot-${generateUUID()}`,
+    title: title.trim() || `Segment ${log.slots.length + 1}`,
+    speaker: '',
+    category: category || 'Talk',
+    notes: '',
+    startedAt: log.startedAt,
+    endedAt: log.startedAt + safeDur * 1000,
+    pausedMs: 0,
+    durationSeconds: safeDur,
+  };
+  const slots = [...log.slots];
+  const insertPos = Math.max(0, Math.min(slots.length, afterIndex + 1));
+  slots.splice(insertPos, 0, newSlot);
+  return recalculateCompletedTimeline({ ...log, slots, updatedAt: nowMs });
+}
+
+/**
+ * Reopens a completed Event Log cleanly by appending a fresh live counting-up segment.
+ */
+export function reopenEventLog(log: EventLog, nowMs: number = Date.now(), actorName?: string): EventLog {
+  if (log.status !== 'completed') return log;
+  const nextNum = log.slots.length + 1;
+  const resumedSlot: LoggedSlot = {
+    id: `log-slot-${generateUUID()}`,
+    title: `Segment ${nextNum}`,
+    speaker: '',
+    category: 'Talk',
+    notes: '',
+    startedAt: nowMs,
+    endedAt: null,
+    pausedMs: 0,
+    durationSeconds: 0,
+  };
+  return {
+    ...log,
+    status: 'logging',
+    endedAt: null,
+    pausedAt: null,
+    slots: [...log.slots, resumedSlot],
+    lastSplitAt: nowMs,
+    lastSplitBy: actorName || log.lastSplitBy,
+    updatedAt: nowMs,
+  };
+}
+
 export interface EventLogComputedSlot extends LoggedSlot {
   index: number;
   offsetSeconds: number;
@@ -647,14 +746,86 @@ export function buildYouTubeChapters(log: EventLog, nowMs: number = Date.now()):
 }
 
 /**
- * Exports a clean CSV file of the Event Log As-Run table.
+ * Safe cross-browser blob download helper (iOS Safari, Android Chrome, Firefox, Desktop & Electron).
+ * Appends anchor to DOM and delays object URL revocation so downloads are never cancelled early.
+ */
+export function triggerSafeBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+  }, 2500);
+}
+
+/**
+ * Safely converts an organization logo URL into a PNG data URI for @react-pdf/renderer.
+ * Gracefully skips SVG/AVIF/CORS-blocked images instead of crashing PDF generation.
+ */
+export async function resolvePdfSafeLogoDataUrl(logoUrl?: string): Promise<string | undefined> {
+  const src = (logoUrl || '').trim();
+  if (!src) return undefined;
+  if (/^data:image\/(png|jpeg|jpg);base64,/i.test(src)) return src;
+  if (typeof window === 'undefined' || typeof document === 'undefined') return undefined;
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Logo image load failed'));
+      el.src = src;
+    });
+    const maxDim = 160;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round((img.naturalWidth || 64) * scale));
+    canvas.height = Math.max(1, Math.round((img.naturalHeight || 64) * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const pngDataUrl = canvas.toDataURL('image/png');
+    return /^data:image\/png;base64,/i.test(pngDataUrl) ? pngDataUrl : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Escapes CSV fields safely including CWE-1236 Spreadsheet Formula Injection protection.
+ */
+export function escapeSafeCsvCell(val: string | number): string {
+  const raw = String(val ?? '');
+  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Exports a clean Excel-ready UTF-8 BOM CSV file of the Event Log As-Run table.
  */
 export function exportEventLogCsv(log: EventLog): void {
-  const { computedSlots } = computeEventLogStats(log);
-  const esc = (val: string | number) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const stats = computeEventLogStats(log);
+  const esc = escapeSafeCsvCell;
+
+  const summaryRows = [
+    ['Event Log Title', log.title || 'Event Log'],
+    ['Venue / Note', log.subtitle || ''],
+    ['Date', log.date || ''],
+    ['Wall-Clock Span', `${formatWallClock(log.startedAt)} - ${formatWallClock(log.endedAt)}`],
+    ['Total Runtime', `${formatHumanDuration(stats.totalSeconds)} (${formatStopwatch(stats.totalSeconds)})`],
+    ['Segments Logged', stats.slotCount],
+    [],
+  ];
 
   const header = ['#', 'Start Clock', 'End Clock', 'Elapsed Offset', 'Duration (MM:SS)', 'Duration (Seconds)', 'Title', 'Speaker', 'Category', 'Notes'];
-  const rows = computedSlots.map((slot) => [
+  const rows = stats.computedSlots.map((slot) => [
     slot.index,
     slot.clockStart,
     slot.clockEnd,
@@ -667,15 +838,16 @@ export function exportEventLogCsv(log: EventLog): void {
     slot.notes || '',
   ]);
 
-  const csv = [header.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
+  const csvBody = [
+    ...summaryRows.map((r) => r.map(esc).join(',')),
+    header.map(esc).join(','),
+    ...rows.map((r) => r.map(esc).join(',')),
+  ].join('\r\n');
+
+  // Prefix UTF-8 BOM (\uFEFF) so Windows Excel displays dashes, bullets, and accents cleanly
+  const blob = new Blob([`\uFEFF${csvBody}`], { type: 'text/csv;charset=utf-8;' });
   const safeName = (log.title || 'kairon-event-log').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 60);
-  a.href = url;
-  a.download = `${safeName}_as_run_log.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerSafeBlobDownload(blob, `${safeName}_as_run_log.csv`);
 }
 
 /**
